@@ -1690,24 +1690,8 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                                 })
                             }
                             Definition::StructType { .. } | Definition::EnumType { .. } => {
-                                let PathSegment { type_arguments } =
-                                    first_segment.as_component()?;
-
-                                let type_arguments = if let Some(type_arguments) = type_arguments {
-                                    let mut type_ids = TypeId::SmallVec::new();
-
-                                    for argument in type_arguments.children() {
-                                        let type_id = *self
-                                            .context
-                                            .get_type_binding(&(self.source_id, argument.id))?;
-
-                                        type_ids.push(type_id);
-                                    }
-
-                                    self.context.types.add_type_members(type_ids)
-                                } else {
-                                    TypeMembers::default()
-                                };
+                                let type_arguments =
+                                    self.visit_path_segment_type_arguments(first_segment)?;
 
                                 self.context.types.add_type(Type::Algebraic {
                                     declaration_id: first_declaration_id,

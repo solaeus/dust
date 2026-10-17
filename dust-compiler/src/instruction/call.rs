@@ -5,7 +5,7 @@ use crate::instruction::{Address, Instruction, InstructionBuilder, Operation};
 pub struct Call {
     pub destination: u16,
     pub callee: Address,
-    pub arguments_start: u16,
+    pub argument_count: u16,
 }
 
 impl From<Instruction> for Call {
@@ -13,7 +13,7 @@ impl From<Instruction> for Call {
         Call {
             destination: instruction.a_field() as u16,
             callee: instruction.b_address(),
-            arguments_start: instruction.c_field() as u16,
+            argument_count: instruction.c_field() as u16,
         }
     }
 }
@@ -23,13 +23,13 @@ impl From<Call> for Instruction {
         let Call {
             destination,
             callee,
-            arguments_start,
+            argument_count,
         } = call;
 
         InstructionBuilder::new(Operation::CALL)
             .a_field(destination)
             .b_address(callee)
-            .c_field(arguments_start)
+            .c_field(argument_count)
             .build()
     }
 }
@@ -39,17 +39,21 @@ impl Display for Call {
         let Call {
             destination,
             callee,
-            arguments_start,
+            argument_count,
         } = *self;
 
         if destination != u16::MAX {
             write!(f, "reg_{destination} = {callee}")?;
         }
 
-        if arguments_start == u16::MAX {
-            write!(f, "()")
-        } else {
-            write!(f, "(reg_{arguments_start}...)")
+        match argument_count {
+            0 => write!(f, "()"),
+            1 => write!(f, "(reg_{destination})"),
+            _ => write!(
+                f,
+                "(reg_{destination}..reg_{})",
+                destination + argument_count
+            ),
         }
     }
 }

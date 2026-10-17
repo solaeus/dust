@@ -12,9 +12,6 @@ version.workspace = true
 name = "dust"
 path = "src/main.rs"
 
-[features]
-mimalloc = ["dust-compiler/mimalloc"]
-
 [dependencies]
 clap = { version = "4.6.2", features = [
     "cargo",

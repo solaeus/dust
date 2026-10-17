@@ -19,21 +19,14 @@ pub mod sources;
 pub mod syntax;
 pub mod token;
 
-#[cfg(feature = "mimalloc")]
-mod allocator {
-    use mimalloc::MiMalloc;
-
-    #[global_allocator]
-    static GLOBAL: MiMalloc = MiMalloc;
-}
-
 /// Determines an optimal inline capacity for `SmallVec<T>` based on the size of `T` and the target
 /// platform's pointer size. Given a minimum capacity, it determines if extra elements can be added
 /// without increasing the stack size. If there is no desired minimum, pass 0 as the `MINIMUM`
 /// parameter. The returned value is always within `2..=(MINIMUM + 16)`.
 ///
-/// For example, on 64-bit platforms, `optimize_inline_capacity::<u32, 4>()` returns 5 because
-/// `SmallVec<[u32; 5]>` has the same stack size as `SmallVec<[u32; 4]>`.
+/// This takes alignment and padding into account. For example, on 64-bit platforms,
+/// `optimize_inline_capacity::<u32, 4>()` returns 5 because `SmallVec<[u32; 5]>` ultimately has the
+/// same stack size as `SmallVec<[u32; 4]>`.
 const fn optimize_inline_capacity<T, const MINIMUM: usize>() -> usize
 where
     [T; MINIMUM]: Array,

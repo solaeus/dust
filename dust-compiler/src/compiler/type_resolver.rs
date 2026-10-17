@@ -792,7 +792,7 @@ impl<'a> TypeResolver<'a> {
                 };
 
                 for type_argument in type_arguments.children() {
-                    let type_id = *context.get_type_binding(&(source_id, type_argument.id))?;
+                    let type_id = context.get_type_binding(&(source_id, type_argument.id))?;
 
                     turbofish_arguments.push(type_id);
                 }
@@ -1171,7 +1171,7 @@ impl<'a> TypeResolver<'a> {
             let mut type_argument_ids = TypeId::SmallVec::new();
 
             for type_argument in type_arguments.children() {
-                let type_argument_id = *self
+                let type_argument_id = self
                     .context
                     .get_type_binding(&(self.source_id, type_argument.id))?;
 
@@ -1265,9 +1265,7 @@ impl<'a> TypeResolver<'a> {
     }
 
     fn visit_self_expression(&mut self, reader: SyntaxReader) -> Result<TypeId, CompileError> {
-        self.context
-            .get_type_binding(&(self.source_id, reader.id))
-            .copied()
+        self.context.get_type_binding(&(self.source_id, reader.id))
     }
 
     fn visit_reference_expression(&mut self, reader: SyntaxReader) -> Result<TypeId, CompileError> {

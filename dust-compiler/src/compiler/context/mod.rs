@@ -89,13 +89,16 @@ impl Context {
         self.type_bindings.insert((source_id, syntax_id), type_id);
     }
 
-    pub fn get_type_binding(&self, ids: &(SourceId, SyntaxId)) -> Result<&TypeId, CompileError> {
-        self.type_bindings
+    pub fn get_type_binding(&mut self, ids: &(SourceId, SyntaxId)) -> Result<TypeId, CompileError> {
+        let raw_type_id = *self
+            .type_bindings
             .get(ids)
             .ok_or(CompileError::MissingTypeBinding {
                 source_id: ids.0,
                 syntax_id: ids.1,
-            })
+            })?;
+
+        self.get_inferred_type_id(raw_type_id)
     }
 
     pub fn add_scoped_declaration(

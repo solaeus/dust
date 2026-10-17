@@ -295,11 +295,11 @@ impl Instruction {
         })
     }
 
-    pub fn call(destination: u16, callee: Address, arguments_start: u16) -> Instruction {
+    pub fn call(destination: u16, callee: Address, argument_count: u16) -> Instruction {
         Instruction::from(Call {
             destination,
-            arguments_start,
             callee,
+            argument_count,
         })
     }
 
