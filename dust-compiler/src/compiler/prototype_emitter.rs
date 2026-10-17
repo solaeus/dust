@@ -30,7 +30,7 @@ use crate::{
     },
     optimize_inline_capacity,
     prototype::Prototype,
-    source::{CodeId, Source},
+    sources::{SourceId, Sources},
     syntax::{
         Syntax,
         components::{
@@ -48,7 +48,7 @@ use crate::{
 
 #[derive(Debug)]
 pub struct PrototypeEmitter<'a> {
-    source: &'a Source<'a>,
+    source: &'a Sources<'a>,
 
     syntax: &'a Syntax,
 
@@ -58,7 +58,7 @@ pub struct PrototypeEmitter<'a> {
 
     prototypes: &'a mut Prototypes,
 
-    code_id: CodeId,
+    source_id: SourceId,
 
     argument_count: u16,
 
@@ -94,9 +94,9 @@ impl<'a> PrototypeEmitter<'a> {
         prototype_id: PrototypeId,
         return_type_id: TypeId,
         value_parameters: Option<SyntaxReader>,
-        code_id: CodeId,
+        source_id: SourceId,
         (source, syntax, constants, context, prototypes): (
-            &'a Source,
+            &'a Sources,
             &'a Syntax,
             &'a mut ConstantsBuilder,
             &'a mut Context,
@@ -116,7 +116,7 @@ impl<'a> PrototypeEmitter<'a> {
             constants,
             context,
             prototypes,
-            code_id,
+            source_id,
             instructions: Vec::new(),
             drops: Vec::new(),
             locals: HashMap::default(),
@@ -149,7 +149,7 @@ impl<'a> PrototypeEmitter<'a> {
                     ValueParameter::SelfParameter(self_node) => {
                         let self_type_id = *prototype_emitter
                             .context
-                            .get_type_binding(&(self_node.code_id(), self_node.id))?;
+                            .get_type_binding(&(self_node.source_id(), self_node.id))?;
                         let concrete_self_type_id = prototype_emitter
                             .context
                             .get_inferred_type_id(self_type_id)?;
@@ -161,7 +161,7 @@ impl<'a> PrototypeEmitter<'a> {
                     ValueParameter::Named { name, .. } => {
                         let declaration_id = *prototype_emitter
                             .context
-                            .get_declaration_binding(&(name.code_id(), name.id))?;
+                            .get_declaration_binding(&(name.source_id(), name.id))?;
                         let declaration = prototype_emitter
                             .context
                             .declarations
@@ -616,12 +616,16 @@ impl<'a> PrototypeEmitter<'a> {
         match target {
             ExpressionTarget::ClaimedRegister(register_claim) => Ok(register_claim),
             ExpressionTarget::UnclaimedRegister(register_kind) => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, register_kind)
             }
             ExpressionTarget::Any => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, ClaimKind::Temporary)
             }
@@ -701,7 +705,7 @@ impl<'a> PrototypeEmitter<'a> {
                         operand_type: constant.operand_type(),
                     }),
                     _ => Err(CompileError::ExpectedValue {
-                        code_id: syntax.code_id(),
+                        source_id: syntax.source_id(),
                         syntax_id: syntax.id,
                     }),
                 }
@@ -714,7 +718,7 @@ impl<'a> PrototypeEmitter<'a> {
                     Ok(Place::Registers(registers))
                 } else {
                     Err(CompileError::ExpectedValue {
-                        code_id: syntax.code_id(),
+                        source_id: syntax.source_id(),
                         syntax_id: syntax.id,
                     })
                 }
@@ -723,7 +727,7 @@ impl<'a> PrototypeEmitter<'a> {
                 position: syntax.position(),
             }),
             _ => Err(CompileError::ExpectedValue {
-                code_id: syntax.code_id(),
+                source_id: syntax.source_id(),
                 syntax_id: syntax.id,
             }),
         }
@@ -805,7 +809,7 @@ impl<'a> PrototypeEmitter<'a> {
                         index: allocation.base_index()?,
                     }),
                     None => Err(CompileError::ExpectedValue {
-                        code_id: operand.code_id(),
+                        source_id: operand.source_id(),
                         syntax_id: operand.id,
                     }),
                 }
@@ -814,7 +818,7 @@ impl<'a> PrototypeEmitter<'a> {
                 position: operand.position(),
             }),
             Emission::Never | Emission::None => Err(CompileError::ExpectedValue {
-                code_id: operand.code_id(),
+                source_id: operand.source_id(),
                 syntax_id: operand.id,
             }),
         }
@@ -892,7 +896,7 @@ impl<'a> PrototypeEmitter<'a> {
                                 return Err(CompileError::ExpectedBooleanExpression {
                                     found: *self
                                         .context
-                                        .get_type_binding(&(self.code_id, condition.id))?,
+                                        .get_type_binding(&(self.source_id, condition.id))?,
                                     node_kind: condition.node.kind,
                                     position: condition.position(),
                                 });
@@ -911,7 +915,7 @@ impl<'a> PrototypeEmitter<'a> {
                         return Err(CompileError::ExpectedBooleanExpression {
                             found: *self
                                 .context
-                                .get_type_binding(&(self.code_id, condition.id))?,
+                                .get_type_binding(&(self.source_id, condition.id))?,
                             node_kind: condition.node.kind,
                             position: condition.position(),
                         });
@@ -926,7 +930,7 @@ impl<'a> PrototypeEmitter<'a> {
             _ => Err(CompileError::ExpectedBooleanExpression {
                 found: *self
                     .context
-                    .get_type_binding(&(self.code_id, condition.id))?,
+                    .get_type_binding(&(self.source_id, condition.id))?,
                 node_kind: condition.node.kind,
                 position: condition.position(),
             }),
@@ -1131,12 +1135,12 @@ impl<'a> PrototypeEmitter<'a> {
 
         let declaration_id = *self
             .context
-            .get_declaration_binding(&(self.code_id, name.id))?;
+            .get_declaration_binding(&(self.source_id, name.id))?;
         let constant_value = if let Emission::Value(constant) = expression_emission {
             constant
         } else {
             return Err(CompileError::ExpectedValue {
-                code_id: value.code_id(),
+                source_id: value.source_id(),
                 syntax_id: value.id,
             });
         };
@@ -1163,7 +1167,7 @@ impl<'a> PrototypeEmitter<'a> {
         let expression_target = if mutable {
             let type_id = *self
                 .context
-                .get_type_binding(&(self.code_id, expression.id))?;
+                .get_type_binding(&(self.source_id, expression.id))?;
             let registers = self.claim_registers(type_id, ClaimKind::Scoped)?;
 
             ExpressionTarget::ClaimedRegister(registers)
@@ -1176,7 +1180,7 @@ impl<'a> PrototypeEmitter<'a> {
             Emission::Value(value) => {
                 let declaration_id = *self
                     .context
-                    .get_declaration_binding(&(self.code_id, name.id))?;
+                    .get_declaration_binding(&(self.source_id, name.id))?;
 
                 self.locals.insert(declaration_id, Local::Constant(value));
 
@@ -1185,7 +1189,7 @@ impl<'a> PrototypeEmitter<'a> {
             Emission::Place(place) => {
                 let declaration_id = *self
                     .context
-                    .get_declaration_binding(&(self.code_id, name.id))?;
+                    .get_declaration_binding(&(self.source_id, name.id))?;
 
                 self.locals.insert(declaration_id, Local::Place(place));
 
@@ -1194,12 +1198,12 @@ impl<'a> PrototypeEmitter<'a> {
             Emission::Instructions(mut instructions) => {
                 let declaration_id = *self
                     .context
-                    .get_declaration_binding(&(self.code_id, name.id))?;
+                    .get_declaration_binding(&(self.source_id, name.id))?;
                 let registers =
                     instructions
                         .target_registers
                         .ok_or_else(|| CompileError::ExpectedValue {
-                            code_id: expression.code_id(),
+                            source_id: expression.source_id(),
                             syntax_id: expression.id,
                         })?;
 
@@ -1232,7 +1236,7 @@ impl<'a> PrototypeEmitter<'a> {
             SyntaxKind::PathExpression => {
                 let declaration_id = self
                     .context
-                    .get_declaration_binding(&(self.code_id, target.id))?;
+                    .get_declaration_binding(&(self.source_id, target.id))?;
                 let local = self.locals.get(declaration_id).ok_or_else(|| {
                     CompileError::DeclarationOutOfScope {
                         declaration_id: *declaration_id,
@@ -1284,7 +1288,7 @@ impl<'a> PrototypeEmitter<'a> {
                 };
                 let type_id = *self
                     .context
-                    .get_type_binding(&(self.code_id, collection.id))?;
+                    .get_type_binding(&(self.source_id, collection.id))?;
                 let collection_type = self.context.types.get_type(type_id);
                 let operand_type = match collection_type {
                     Type::Array {
@@ -1329,13 +1333,15 @@ impl<'a> PrototypeEmitter<'a> {
                     Emission::Instructions(instructions) => assignment_instructions
                         .extend(instructions)
                         .ok_or_else(|| CompileError::ExpectedValue {
-                            code_id: target.code_id(),
+                            source_id: target.source_id(),
                             syntax_id: target.id,
                         })?,
                     _ => {
                         return Err(CompileError::CannotApplyOperator {
                             operator: SyntaxKind::AssignmentExpression,
-                            type_id: *self.context.get_type_binding(&(self.code_id, target.id))?,
+                            type_id: *self
+                                .context
+                                .get_type_binding(&(self.source_id, target.id))?,
                             operand_position: target.position(),
                         });
                     }
@@ -1393,7 +1399,7 @@ impl<'a> PrototypeEmitter<'a> {
             }
             Emission::Never | Emission::None => {
                 return Err(CompileError::ExpectedValue {
-                    code_id: source.code_id(),
+                    source_id: source.source_id(),
                     syntax_id: source.id,
                 });
             }
@@ -1445,7 +1451,7 @@ impl<'a> PrototypeEmitter<'a> {
 
         let bytes = &self
             .source
-            .get_code(syntax.code_id())
+            .get_code(syntax.source_id())
             .get_bytes(syntax.node.span)?[2..];
         let byte = create_u8_from_hexadecimal(bytes, syntax)?;
 
@@ -1473,13 +1479,15 @@ impl<'a> PrototypeEmitter<'a> {
         trace!("Visiting float expression");
 
         let type_id = {
-            let raw = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+            let raw = *self
+                .context
+                .get_type_binding(&(self.source_id, syntax.id))?;
 
             self.context.get_inferred_type_id(raw)?
         };
         let bytes = self
             .source
-            .get_code(syntax.code_id())
+            .get_code(syntax.source_id())
             .get_bytes(syntax.node.span)?;
         let value = match type_id {
             TypeId::F_32 => {
@@ -1527,13 +1535,15 @@ impl<'a> PrototypeEmitter<'a> {
         trace!("Visiting integer expression");
 
         let type_id = {
-            let raw = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+            let raw = *self
+                .context
+                .get_type_binding(&(self.source_id, syntax.id))?;
 
             self.context.get_inferred_type_id(raw)?
         };
         let bytes = self
             .source
-            .get_code(syntax.code_id())
+            .get_code(syntax.source_id())
             .get_bytes(syntax.node.span)?;
         let value = match type_id {
             TypeId::I_8 => ConstantValue::I8(create_i8_from_decimal(bytes, syntax)?),
@@ -1631,12 +1641,16 @@ impl<'a> PrototypeEmitter<'a> {
         let array_registers = match target {
             ExpressionTarget::ClaimedRegister(registers) => registers,
             ExpressionTarget::UnclaimedRegister(register_kind) => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, register_kind)?
             }
             ExpressionTarget::Any => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, ClaimKind::Temporary)?
             }
@@ -1675,7 +1689,9 @@ impl<'a> PrototypeEmitter<'a> {
 
         let mut array_instructions = self.create_instruction_range();
 
-        let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+        let type_id = *self
+            .context
+            .get_type_binding(&(self.source_id, syntax.id))?;
         let array_length = if let Type::Array { length, .. } = *self.context.types.get_type(type_id)
         {
             length
@@ -1749,7 +1765,7 @@ impl<'a> PrototypeEmitter<'a> {
                 Emission::Instructions(instructions) => {
                     let registers = instructions.target_registers.clone().ok_or(
                         CompileError::ExpectedValue {
-                            code_id: collection.code_id(),
+                            source_id: collection.source_id(),
                             syntax_id: collection.id,
                         },
                     )?;
@@ -1758,7 +1774,7 @@ impl<'a> PrototypeEmitter<'a> {
                 }
                 _ => {
                     return Err(CompileError::ExpectedValue {
-                        code_id: collection.code_id(),
+                        source_id: collection.source_id(),
                         syntax_id: collection.id,
                     });
                 }
@@ -1766,7 +1782,7 @@ impl<'a> PrototypeEmitter<'a> {
 
         let list_type_id = *self
             .context
-            .get_type_binding(&(self.code_id, collection.id))?;
+            .get_type_binding(&(self.source_id, collection.id))?;
         let list_type = *self.context.types.get_type(list_type_id);
 
         let (element_type_id, array_length) = match list_type {
@@ -1788,7 +1804,7 @@ impl<'a> PrototypeEmitter<'a> {
         if index.node.kind == SyntaxKind::IntegerExpression {
             let index_bytes = self
                 .source
-                .get_code(index.code_id())
+                .get_code(index.source_id())
                 .get_bytes(index.node.span)?;
             let constant_index = create_usize_from_decimal(index_bytes, index)?;
 
@@ -1844,7 +1860,7 @@ impl<'a> PrototypeEmitter<'a> {
                 }
                 _ => {
                     return Err(CompileError::ExpectedIntegerIndex {
-                        found: *self.context.get_type_binding(&(self.code_id, index.id))?,
+                        found: *self.context.get_type_binding(&(self.source_id, index.id))?,
                         position: index.position(),
                     });
                 }
@@ -1853,7 +1869,9 @@ impl<'a> PrototypeEmitter<'a> {
 
         let base_index = list_registers.base_index()?;
 
-        let element_type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+        let element_type_id = *self
+            .context
+            .get_type_binding(&(self.source_id, syntax.id))?;
         let destination = match target {
             ExpressionTarget::ClaimedRegister(registers) => registers,
             ExpressionTarget::UnclaimedRegister(register_kind) => {
@@ -1892,12 +1910,16 @@ impl<'a> PrototypeEmitter<'a> {
         let target_registers = match target {
             ExpressionTarget::ClaimedRegister(registers) => registers,
             ExpressionTarget::UnclaimedRegister(register_kind) => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, register_kind)?
             }
             ExpressionTarget::Any => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, ClaimKind::Temporary)?
             }
@@ -1968,7 +1990,7 @@ impl<'a> PrototypeEmitter<'a> {
 
         let declaration_id = *self
             .context
-            .get_declaration_binding(&(self.code_id, syntax.id))?;
+            .get_declaration_binding(&(self.source_id, syntax.id))?;
 
         if let Some(local) = self.locals.get(&declaration_id).cloned() {
             match local {
@@ -1992,7 +2014,9 @@ impl<'a> PrototypeEmitter<'a> {
                         return Ok(Emission::Instructions(instructions));
                     }
                     ExpressionTarget::UnclaimedRegister(register_kind) => {
-                        let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                        let type_id = *self
+                            .context
+                            .get_type_binding(&(self.source_id, syntax.id))?;
                         let registers = self.claim_registers(type_id, register_kind)?;
 
                         let mut instructions = self.create_instruction_range();
@@ -2023,7 +2047,9 @@ impl<'a> PrototypeEmitter<'a> {
 
         match declaration.definition {
             Definition::Function { .. } => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
                 let callee_type = *self.context.types.get_type(type_id);
                 let type_arguments =
                     if let Type::FunctionDefinition { type_arguments, .. } = callee_type {
@@ -2054,20 +2080,20 @@ impl<'a> PrototypeEmitter<'a> {
                     } else {
                         let (position, syntax_id) =
                             declaration.syntax.ok_or(CompileError::ExpectedValue {
-                                code_id: syntax.code_id(),
+                                source_id: syntax.source_id(),
                                 syntax_id: syntax.id,
                             })?;
-                        let tree = self.syntax.get_tree(position.code_id)?;
+                        let tree = self.syntax.get_tree(position.source_id)?;
                         let const_syntax = tree.read_node(syntax_id)?;
                         let const_syntax: ConstItem = const_syntax.as_component()?;
                         let value_expression =
                             const_syntax.value.ok_or(CompileError::ExpectedValue {
-                                code_id: syntax.code_id(),
+                                source_id: syntax.source_id(),
                                 syntax_id: syntax.id,
                             })?;
 
                         self.context
-                            .add_type_binding(self.code_id, value_expression.id, type_id);
+                            .add_type_binding(self.source_id, value_expression.id, type_id);
 
                         let expression_emission = self.visit_expression(
                             value_expression,
@@ -2077,7 +2103,7 @@ impl<'a> PrototypeEmitter<'a> {
                             Emission::Value(constant_value) => constant_value,
                             _ => {
                                 return Err(CompileError::ExpectedValue {
-                                    code_id: syntax.code_id(),
+                                    source_id: syntax.source_id(),
                                     syntax_id: syntax.id,
                                 });
                             }
@@ -2098,7 +2124,9 @@ impl<'a> PrototypeEmitter<'a> {
                 ..
             } => {
                 let mut instructions = self.create_instruction_range();
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
                 let registers = match target {
                     ExpressionTarget::ClaimedRegister(registers) => registers,
                     ExpressionTarget::UnclaimedRegister(register_kind) => {
@@ -2118,7 +2146,7 @@ impl<'a> PrototypeEmitter<'a> {
                 Ok(Emission::Instructions(instructions))
             }
             _ => Err(CompileError::ExpectedValue {
-                code_id: syntax.code_id(),
+                source_id: syntax.source_id(),
                 syntax_id: syntax.id,
             }),
         }
@@ -2141,7 +2169,9 @@ impl<'a> PrototypeEmitter<'a> {
 
         let mut struct_instructions = self.create_instruction_range();
 
-        let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+        let type_id = *self
+            .context
+            .get_type_binding(&(self.source_id, syntax.id))?;
         let target_registers = match target {
             ExpressionTarget::ClaimedRegister(registers) => registers,
             ExpressionTarget::UnclaimedRegister(register_kind) => {
@@ -2229,7 +2259,9 @@ impl<'a> PrototypeEmitter<'a> {
 
         let mut block_instructions = self.create_instruction_range();
 
-        let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+        let type_id = *self
+            .context
+            .get_type_binding(&(self.source_id, syntax.id))?;
         let target_registers = match target {
             ExpressionTarget::ClaimedRegister(registers) => registers,
             ExpressionTarget::UnclaimedRegister(register_kind) => {
@@ -2352,12 +2384,16 @@ impl<'a> PrototypeEmitter<'a> {
         let target_registers = match target {
             ExpressionTarget::ClaimedRegister(registers) => registers,
             ExpressionTarget::UnclaimedRegister(register_kind) => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, register_kind)?
             }
             ExpressionTarget::Any => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, ClaimKind::Temporary)?
             }
@@ -2489,7 +2525,9 @@ impl<'a> PrototypeEmitter<'a> {
         let right_address =
             self.handle_operand_emission(right_emission, &mut math_instructions, &right)?;
 
-        let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+        let type_id = *self
+            .context
+            .get_type_binding(&(self.source_id, syntax.id))?;
         let is_assignment = matches!(
             syntax.node.kind,
             SyntaxKind::AdditionAssignmentExpression
@@ -2617,20 +2655,22 @@ impl<'a> PrototypeEmitter<'a> {
             self.handle_operand_emission(left_emission, &mut comparison_instructions, &left)?;
         let left_operand_types = self
             .context
-            .get_operand_types(*self.context.get_type_binding(&(self.code_id, left.id))?)?;
+            .get_operand_types(*self.context.get_type_binding(&(self.source_id, left.id))?)?;
         let left_operand_type = if left_operand_types.len() == 1 {
             left_operand_types[0]
         } else {
             return Err(CompileError::CannotApplyOperator {
                 operator: syntax.node.kind,
-                type_id: *self.context.get_type_binding(&(self.code_id, left.id))?,
+                type_id: *self.context.get_type_binding(&(self.source_id, left.id))?,
                 operand_position: left.position(),
             });
         };
         let right_address =
             self.handle_operand_emission(right_emission, &mut comparison_instructions, &right)?;
 
-        let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+        let type_id = *self
+            .context
+            .get_type_binding(&(self.source_id, syntax.id))?;
         let target_registers = match target {
             ExpressionTarget::ClaimedRegister(registers) => registers,
             ExpressionTarget::UnclaimedRegister(register_kind) => {
@@ -2731,12 +2771,16 @@ impl<'a> PrototypeEmitter<'a> {
         let target_registers = match target {
             ExpressionTarget::ClaimedRegister(registers) => registers,
             ExpressionTarget::UnclaimedRegister(register_kind) => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, register_kind)?
             }
             ExpressionTarget::Any => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, ClaimKind::Temporary)?
             }
@@ -2803,12 +2847,16 @@ impl<'a> PrototypeEmitter<'a> {
         let target_registers = match target {
             ExpressionTarget::ClaimedRegister(registers) => registers,
             ExpressionTarget::UnclaimedRegister(register_kind) => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, register_kind)?
             }
             ExpressionTarget::Any => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, ClaimKind::Temporary)?
             }
@@ -2854,12 +2902,16 @@ impl<'a> PrototypeEmitter<'a> {
         let target_registers = match target {
             ExpressionTarget::ClaimedRegister(registers) => registers,
             ExpressionTarget::UnclaimedRegister(register_kind) => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, register_kind)?
             }
             ExpressionTarget::Any => {
-                let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+                let type_id = *self
+                    .context
+                    .get_type_binding(&(self.source_id, syntax.id))?;
 
                 self.claim_registers(type_id, ClaimKind::Temporary)?
             }
@@ -3000,11 +3052,13 @@ impl<'a> PrototypeEmitter<'a> {
 
         let mut call_instructions = self.create_instruction_range();
 
-        let method_type_id = *self.context.get_type_binding(&(self.code_id, method.id))?;
+        let method_type_id = *self
+            .context
+            .get_type_binding(&(self.source_id, method.id))?;
         let parent_type_id = {
             let raw_type_id = self
                 .context
-                .get_type_binding(&(self.code_id, method_parent.id))?;
+                .get_type_binding(&(self.source_id, method_parent.id))?;
 
             self.context.get_inferred_type_id(*raw_type_id)?
         };
@@ -3111,7 +3165,7 @@ impl<'a> PrototypeEmitter<'a> {
         for argument in arguments.children() {
             let type_id = *self
                 .context
-                .get_type_binding(&(self.code_id, argument.id))?;
+                .get_type_binding(&(self.source_id, argument.id))?;
 
             self.collect_registers(type_id, register_kind, &mut argument_register_claim.ranges)?;
         }
@@ -3163,7 +3217,7 @@ impl<'a> PrototypeEmitter<'a> {
                     Place::Registers(registers) => registers,
                     _ => {
                         return Err(CompileError::ExpectedValue {
-                            code_id: struct_expression.code_id(),
+                            source_id: struct_expression.source_id(),
                             syntax_id: struct_expression.id,
                         });
                     }
@@ -3173,7 +3227,7 @@ impl<'a> PrototypeEmitter<'a> {
 
         let field_declaration_id = *self
             .context
-            .get_declaration_binding(&(self.code_id, field_name.id))?;
+            .get_declaration_binding(&(self.source_id, field_name.id))?;
         let field_declaration = self
             .context
             .declarations
@@ -3183,7 +3237,7 @@ impl<'a> PrototypeEmitter<'a> {
             Definition::Field { parent_struct, .. } => parent_struct,
             _ => {
                 return Err(CompileError::ExpectedValue {
-                    code_id: field_name.code_id(),
+                    source_id: field_name.source_id(),
                     syntax_id: field_name.id,
                 });
             }
@@ -3198,7 +3252,7 @@ impl<'a> PrototypeEmitter<'a> {
             } => fields,
             _ => {
                 return Err(CompileError::ExpectedValue {
-                    code_id: field_name.code_id(),
+                    source_id: field_name.source_id(),
                     syntax_id: field_name.id,
                 });
             }
@@ -3232,7 +3286,7 @@ impl<'a> PrototypeEmitter<'a> {
                 target,
             ),
             None => Err(CompileError::ExpectedValue {
-                code_id: field_name.code_id(),
+                source_id: field_name.source_id(),
                 syntax_id: field_name.id,
             }),
         }
@@ -3267,7 +3321,9 @@ impl<'a> PrototypeEmitter<'a> {
             operand,
             ExpressionTarget::UnclaimedRegister(ClaimKind::Scoped),
         )?;
-        let type_id = *self.context.get_type_binding(&(self.code_id, syntax.id))?;
+        let type_id = *self
+            .context
+            .get_type_binding(&(self.source_id, syntax.id))?;
         let referenced_type_id = if let Type::Reference {
             referenced_type_id, ..
         } = self.context.types.get_type(type_id)
@@ -3319,7 +3375,7 @@ impl<'a> PrototypeEmitter<'a> {
             }
             _ => {
                 return Err(CompileError::ExpectedValue {
-                    code_id: operand.code_id(),
+                    source_id: operand.source_id(),
                     syntax_id: operand.id,
                 });
             }

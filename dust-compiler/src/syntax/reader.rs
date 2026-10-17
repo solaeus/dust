@@ -1,5 +1,5 @@
 use crate::{
-    source::{CodeId, Position},
+    sources::{Position, SourceId},
     syntax::{
         SyntaxId,
         components::SyntaxComponent,
@@ -21,12 +21,12 @@ impl<'a> SyntaxReader<'a> {
         Self { id, node, tree }
     }
 
-    pub fn code_id(&self) -> CodeId {
-        self.tree.code_id
+    pub fn source_id(&self) -> SourceId {
+        self.tree.source_id
     }
 
     pub fn position(&self) -> Position {
-        Position::new(self.tree.code_id, self.node.span)
+        Position::new(self.tree.source_id, self.node.span)
     }
 
     pub fn child_count(&self) -> usize {

@@ -15,7 +15,7 @@ use crate::{
         error::ParseError,
         parse_rule::{Associativity, ParseRule, Precedence},
     },
-    source::{CodeId, Position, Span},
+    sources::{Position, SourceId, Span},
     syntax::{
         SyntaxId,
         node::{
@@ -31,7 +31,7 @@ use crate::{
 pub fn parse(source_code: &str) -> (SyntaxTree, Vec<ErrorKind>) {
     let lexer = Lexer::validated(source_code);
     let mut errors = Vec::new();
-    let parser = Parser::new(CodeId::MAIN, lexer, &mut errors);
+    let parser = Parser::new(SourceId::MAIN, lexer, &mut errors);
     let syntax_tree = parser.parse();
 
     (syntax_tree, errors)
@@ -50,7 +50,7 @@ pub struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    pub fn new(code_id: CodeId, lexer: Lexer<'a>, errors: &'a mut Vec<ErrorKind>) -> Self {
+    pub fn new(source_id: SourceId, lexer: Lexer<'a>, errors: &'a mut Vec<ErrorKind>) -> Self {
         Self {
             lexer,
             current_token: Token {
@@ -61,7 +61,7 @@ impl<'a> Parser<'a> {
                 kind: TokenKind::Unknown,
                 span: Span::empty(),
             },
-            tree: SyntaxTreeBuilder::new(code_id),
+            tree: SyntaxTreeBuilder::new(source_id),
             child_buffer: Vec::with_capacity(16),
             errors,
         }
@@ -135,7 +135,7 @@ impl<'a> Parser<'a> {
     }
 
     fn current_position(&self) -> Position {
-        Position::new(self.tree.code_id, self.current_token.span)
+        Position::new(self.tree.source_id, self.current_token.span)
     }
 
     fn pratt(&mut self, minimum_precedence: Precedence) -> Result<SyntaxNode, ParseError> {
@@ -156,7 +156,7 @@ impl<'a> Parser<'a> {
 
     fn advance(&mut self) {
         if let Some(index) = self.lexer.error_index() {
-            let position = Position::new(self.tree.code_id, Span::new(index, index));
+            let position = Position::new(self.tree.source_id, Span::new(index, index));
 
             self.recover(ParseError::InvalidUtf8 { position }, 0);
         }
@@ -267,7 +267,7 @@ impl<'a> Parser<'a> {
             Ok(node) if node.kind.is_item() => Ok(node),
             Ok(node) => Err(ParseError::ExpectedItem {
                 found: node.kind,
-                position: Position::new(self.tree.code_id, node.span),
+                position: Position::new(self.tree.source_id, node.span),
             }),
             Err(error) => Err(error),
         }
@@ -278,7 +278,7 @@ impl<'a> Parser<'a> {
             Ok(node) if node.kind.is_expression() => Ok(node),
             Ok(node) => Err(ParseError::ExpectedExpression {
                 found: Some(node.kind),
-                position: Position::new(self.tree.code_id, node.span),
+                position: Position::new(self.tree.source_id, node.span),
             }),
             Err(error) => Err(error),
         }
@@ -289,7 +289,7 @@ impl<'a> Parser<'a> {
             Ok(node) if node.kind.is_expression() => Ok(node),
             Ok(node) => Err(ParseError::ExpectedExpression {
                 found: Some(node.kind),
-                position: Position::new(self.tree.code_id, node.span),
+                position: Position::new(self.tree.source_id, node.span),
             }),
             Err(error) => Err(error),
         }

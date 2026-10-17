@@ -2,7 +2,7 @@
 
 use crate::{
     lexer::Lexer,
-    source::Span,
+    sources::Span,
     token::{Token, TokenKind},
 };
 
@@ -450,7 +450,7 @@ fn invalid_utf8_in_bytes_errors() {
 }
 
 #[test]
-fn unicode_identifier() {
+fn unisource_identifier() {
     let source = "α".as_bytes();
     let tokens = Lexer::unvalidated(source).collect::<Vec<_>>();
 
@@ -464,7 +464,7 @@ fn unicode_identifier() {
 }
 
 #[test]
-fn multiple_unicode_identifier() {
+fn multiple_unisource_identifier() {
     let source = "αβγ".as_bytes();
     let tokens = Lexer::unvalidated(source).collect::<Vec<_>>();
 
@@ -478,7 +478,7 @@ fn multiple_unicode_identifier() {
 }
 
 #[test]
-fn ascii_followed_by_unicode_identifier() {
+fn ascii_followed_by_unisource_identifier() {
     let source = "fooα".as_bytes();
     let tokens = Lexer::unvalidated(source).collect::<Vec<_>>();
 
@@ -506,7 +506,7 @@ fn unicode_followed_by_ascii_identifier() {
 }
 
 #[test]
-fn underscore_followed_by_unicode_identifier() {
+fn underscore_followed_by_unisource_identifier() {
     let source = "_α".as_bytes();
     let tokens = Lexer::unvalidated(source).collect::<Vec<_>>();
 

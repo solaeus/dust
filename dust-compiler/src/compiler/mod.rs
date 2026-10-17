@@ -17,7 +17,7 @@ use crate::{
             scopes::{Barrier, BarrierTracker, ScopeId},
             types::TypeId,
         },
-        declaration_resolver::{DeclarationResolver, WorklistEntry},
+        declaration_resolver::{DeclarationResolver, FileModule},
         error::CompileError,
         prototype_emitter::PrototypeEmitter,
         prototypes::{PrototypeId, Prototypes},
@@ -30,13 +30,13 @@ use crate::{
     lexer::Lexer,
     parser::Parser,
     program::Program,
-    source::{CodeId, Source},
+    sources::{SourceId, Sources},
     syntax::{Syntax, components::FunctionItem, node::SyntaxKind},
 };
 
 pub struct Compiler<'src> {
     syntax: Syntax,
-    source: Source<'src>,
+    source: Sources<'src>,
     constants: ConstantsBuilder,
     context: Context,
     prototypes: Prototypes,
@@ -44,7 +44,7 @@ pub struct Compiler<'src> {
 }
 
 impl<'src> Compiler<'src> {
-    pub fn new(source: Source<'src>) -> Self {
+    pub fn new(source: Sources<'src>) -> Self {
         Self {
             syntax: Syntax::with_capacity(source.file_count()),
             source,
@@ -83,7 +83,7 @@ impl<'src> Compiler<'src> {
 
     pub fn compile_with_extras(
         mut self,
-    ) -> Result<(Program, Source<'src>, Syntax, Vec<OperandType>), Error<'src>> {
+    ) -> Result<(Program, Sources<'src>, Syntax, Vec<OperandType>), Error<'src>> {
         match self.compile_inner() {
             Ok(return_type) => {
                 let (constants, constant_tags) = self.constants.build();
@@ -133,7 +133,7 @@ impl<'src> Compiler<'src> {
         let mut forward_references = Vec::new();
 
         let main_module_scope_id = self.declare_file_module(
-            CodeId::MAIN,
+            SourceId::MAIN,
             main_module_declaration_id,
             program_scope_id,
             false,
@@ -144,8 +144,8 @@ impl<'src> Compiler<'src> {
         let mut worklist_index = 0;
 
         while worklist_index < declaration_worklist.len() {
-            let WorklistEntry {
-                module_code_id,
+            let FileModule {
+                module_source_id,
                 module_declaration_id,
                 parent_scope_id,
                 public,
@@ -154,7 +154,7 @@ impl<'src> Compiler<'src> {
             worklist_index += 1;
 
             self.declare_file_module(
-                module_code_id,
+                module_source_id,
                 module_declaration_id,
                 parent_scope_id,
                 public,
@@ -185,23 +185,23 @@ impl<'src> Compiler<'src> {
 
     fn declare_file_module(
         &mut self,
-        module_code_id: CodeId,
+        module_source_id: SourceId,
         module_declaration_id: DeclarationId,
         parent_scope_id: ScopeId,
         public: bool,
-        worklist: &mut Vec<WorklistEntry>,
+        worklist: &mut Vec<FileModule>,
         forward_references: &mut Vec<DeclarationId>,
     ) -> Result<ScopeId, ErrorKind> {
-        let source_code = self.source.get_code(module_code_id);
+        let source_code = self.source.get_code(module_source_id);
         let lexer = if source_code.utf8_validated() {
             Lexer::validated(source_code.content_as_str())
         } else {
             Lexer::unvalidated(source_code.content_as_bytes())
         };
-        let parser = Parser::new(module_code_id, lexer, &mut self.errors);
+        let parser = Parser::new(module_source_id, lexer, &mut self.errors);
         let syntax_tree = parser.parse();
 
-        self.source.set_utf8_validated(module_code_id);
+        self.source.set_utf8_validated(module_source_id);
         self.syntax.add_tree(syntax_tree);
 
         let module_scope_id = self
@@ -214,24 +214,24 @@ impl<'src> Compiler<'src> {
             Definition::Module {
                 public,
                 kind: ModuleKind::File {
-                    code_id: module_code_id,
+                    source_id: module_source_id,
                 },
                 inner_scope_id: module_scope_id,
             },
         );
 
         let declaration_resolver = DeclarationResolver::new(
-            module_code_id,
+            module_source_id,
             &mut self.source,
             &mut self.context,
-            worklist,
             forward_references,
+            worklist,
             &mut self.errors,
             module_scope_id,
         );
         let module_root = self
             .syntax
-            .get_tree(module_code_id)
+            .get_tree(module_source_id)
             .and_then(|tree| tree.read_root())?;
 
         declaration_resolver.visit_root(module_root)?;
@@ -320,7 +320,7 @@ impl<'src> Compiler<'src> {
 
         let function_syntax = self
             .syntax
-            .get_tree(position.code_id)
+            .get_tree(position.source_id)
             .and_then(|tree| tree.read_node(syntax_id))?;
         let FunctionItem {
             value_parameters,
@@ -354,7 +354,7 @@ impl<'src> Compiler<'src> {
         let mut type_resolver = TypeResolver::new(
             &mut self.context,
             &self.source,
-            position.code_id,
+            position.source_id,
             &mut self.errors,
         );
 
@@ -365,7 +365,7 @@ impl<'src> Compiler<'src> {
             prototype_id,
             return_type_id,
             value_parameters,
-            position.code_id,
+            position.source_id,
             (
                 &self.source,
                 &self.syntax,

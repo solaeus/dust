@@ -2,11 +2,11 @@ use std::fmt::{self, Display, Formatter};
 
 use annotate_snippets::Renderer;
 
-use crate::{error::DustError, source::CodeId, syntax::SyntaxId};
+use crate::{error::DustError, sources::SourceId, syntax::SyntaxId};
 
 #[derive(Clone, Debug)]
 pub enum SyntaxError {
-    MissingTree(CodeId),
+    MissingTree(SourceId),
     MissingNode(SyntaxId),
     MissingChild {
         missing_index: u32,

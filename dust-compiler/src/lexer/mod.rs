@@ -4,7 +4,7 @@ mod tests;
 use std::hint::cold_path;
 
 use crate::{
-    source::Span,
+    sources::Span,
     token::{Token, TokenKind},
 };
 use unicode_ident::{is_xid_continue, is_xid_start};

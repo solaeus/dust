@@ -21,13 +21,13 @@ pub fn parse<'src>(command: ParseCommand) -> Result<(), Error<'src>> {
     let mut syntax_trees = Vec::with_capacity(source.file_count());
     let mut errors = Vec::new();
 
-    for (code_id, file) in source.iter() {
+    for (source_id, file) in source.iter() {
         let lexer = if file.utf8_validated() {
             Lexer::validated(file.content_as_str())
         } else {
             Lexer::unvalidated(file.content_as_bytes())
         };
-        let parser = Parser::new(code_id, lexer, &mut errors);
+        let parser = Parser::new(source_id, lexer, &mut errors);
         let syntax_tree = parser.parse();
 
         syntax_trees.push(syntax_tree);

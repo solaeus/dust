@@ -11,7 +11,7 @@ use crate::{
         value_creation::create_usize_from_decimal,
     },
     error::ErrorKind,
-    source::{CodeId, Source},
+    sources::{SourceId, Sources},
     syntax::{
         components::{
             ArrayExpression, ArrayRepeatExpression, AssignmentExpression, BlockExpression,
@@ -31,25 +31,25 @@ use crate::{
 pub struct TypeResolver<'a> {
     context: &'a mut Context,
 
-    source: &'a Source<'a>,
+    source: &'a Sources<'a>,
 
     errors: &'a mut Vec<ErrorKind>,
 
-    code_id: CodeId,
+    source_id: SourceId,
 }
 
 impl<'a> TypeResolver<'a> {
     pub fn new(
         context: &'a mut Context,
-        source: &'a Source<'a>,
-        code_id: CodeId,
+        source: &'a Sources<'a>,
+        source_id: SourceId,
         errors: &'a mut Vec<ErrorKind>,
     ) -> Self {
         Self {
             context,
             source,
             errors,
-            code_id,
+            source_id,
         }
     }
 
@@ -505,7 +505,7 @@ impl<'a> TypeResolver<'a> {
 
         let declaration_id = *self
             .context
-            .get_declaration_binding(&(self.code_id, name.id))?;
+            .get_declaration_binding(&(self.source_id, name.id))?;
         let declaration = self.context.declarations.get_declaration(declaration_id);
         let Definition::Constant {
             type_id: declared_type_id,
@@ -565,7 +565,7 @@ impl<'a> TypeResolver<'a> {
 
         let declaration_id = *self
             .context
-            .get_declaration_binding(&(self.code_id, name.id))?;
+            .get_declaration_binding(&(self.source_id, name.id))?;
         let declaration = self.context.declarations.get_declaration(declaration_id);
         let Definition::Local {
             type_id: declared_type_id,
@@ -605,14 +605,14 @@ impl<'a> TypeResolver<'a> {
 
         self.unify_types(target_type_id, Some(target), value_type_id, source)?;
         self.context
-            .add_type_binding(self.code_id, reader.id, TypeId::UNIT);
+            .add_type_binding(self.source_id, reader.id, TypeId::UNIT);
 
         Ok(TypeId::UNIT)
     }
 
     fn visit_boolean_expression(&mut self, reader: SyntaxReader) -> Result<TypeId, CompileError> {
         self.context
-            .add_type_binding(self.code_id, reader.id, TypeId::BOOLEAN);
+            .add_type_binding(self.source_id, reader.id, TypeId::BOOLEAN);
 
         Ok(TypeId::BOOLEAN)
     }
@@ -627,14 +627,14 @@ impl<'a> TypeResolver<'a> {
             .create_inferred_type(Some(InferredTypeConstraint::Integer));
 
         self.context
-            .add_type_binding(self.code_id, reader.id, type_id);
+            .add_type_binding(self.source_id, reader.id, type_id);
 
         Ok(type_id)
     }
 
     fn visit_character_expression(&mut self, reader: SyntaxReader) -> Result<TypeId, CompileError> {
         self.context
-            .add_type_binding(self.code_id, reader.id, TypeId::CHARACTER);
+            .add_type_binding(self.source_id, reader.id, TypeId::CHARACTER);
 
         Ok(TypeId::CHARACTER)
     }
@@ -646,7 +646,7 @@ impl<'a> TypeResolver<'a> {
             .create_inferred_type(Some(InferredTypeConstraint::Float));
 
         self.context
-            .add_type_binding(self.code_id, reader.id, type_id);
+            .add_type_binding(self.source_id, reader.id, type_id);
 
         Ok(type_id)
     }
@@ -658,7 +658,7 @@ impl<'a> TypeResolver<'a> {
             .create_inferred_type(Some(InferredTypeConstraint::Integer));
 
         self.context
-            .add_type_binding(self.code_id, reader.id, type_id);
+            .add_type_binding(self.source_id, reader.id, type_id);
 
         Ok(type_id)
     }
@@ -689,7 +689,7 @@ impl<'a> TypeResolver<'a> {
         });
 
         self.context
-            .add_type_binding(self.code_id, reader.id, array_type_id);
+            .add_type_binding(self.source_id, reader.id, array_type_id);
 
         Ok(array_type_id)
     }
@@ -702,7 +702,7 @@ impl<'a> TypeResolver<'a> {
 
         let length_bytes = self
             .source
-            .get_code(length.code_id())
+            .get_code(length.source_id())
             .get_bytes(length.node.span)?;
         let length = create_usize_from_decimal(length_bytes, length)?;
 
@@ -713,7 +713,7 @@ impl<'a> TypeResolver<'a> {
         });
 
         self.context
-            .add_type_binding(self.code_id, reader.id, array_type_id);
+            .add_type_binding(self.source_id, reader.id, array_type_id);
 
         Ok(array_type_id)
     }
@@ -747,7 +747,7 @@ impl<'a> TypeResolver<'a> {
         };
 
         self.context
-            .add_type_binding(self.code_id, reader.id, result_type_id);
+            .add_type_binding(self.source_id, reader.id, result_type_id);
 
         Ok(result_type_id)
     }
@@ -762,7 +762,7 @@ impl<'a> TypeResolver<'a> {
 
         let declaration_id = *self
             .context
-            .get_declaration_binding(&(self.code_id, reader.id))?;
+            .get_declaration_binding(&(self.source_id, reader.id))?;
         let type_arguments = self.context.types.add_type_members([start_type_id]);
         let range_type_id = self.context.types.add_type(Type::Algebraic {
             declaration_id,
@@ -770,14 +770,14 @@ impl<'a> TypeResolver<'a> {
         });
 
         self.context
-            .add_type_binding(self.code_id, reader.id, range_type_id);
+            .add_type_binding(self.source_id, reader.id, range_type_id);
 
         Ok(range_type_id)
     }
 
     fn visit_path_expression(&mut self, reader: SyntaxReader) -> Result<TypeId, CompileError> {
         fn collect_turbofish_arguments(
-            code_id: CodeId,
+            source_id: SourceId,
             context: &mut Context,
             reader: SyntaxReader,
         ) -> Result<TypeMembers, CompileError> {
@@ -792,7 +792,7 @@ impl<'a> TypeResolver<'a> {
                 };
 
                 for type_argument in type_arguments.children() {
-                    let type_id = *context.get_type_binding(&(code_id, type_argument.id))?;
+                    let type_id = *context.get_type_binding(&(source_id, type_argument.id))?;
 
                     turbofish_arguments.push(type_id);
                 }
@@ -803,7 +803,7 @@ impl<'a> TypeResolver<'a> {
 
         let declaration_id = *self
             .context
-            .get_declaration_binding(&(self.code_id, reader.id))?;
+            .get_declaration_binding(&(self.source_id, reader.id))?;
         let declaration = self.context.declarations.get_declaration(declaration_id);
         let type_id = match declaration.definition {
             Definition::Local { type_id, .. }
@@ -814,7 +814,7 @@ impl<'a> TypeResolver<'a> {
             }
             Definition::Function { .. } => {
                 let type_arguments =
-                    collect_turbofish_arguments(self.code_id, self.context, reader)?;
+                    collect_turbofish_arguments(self.source_id, self.context, reader)?;
 
                 self.context.types.add_type(Type::FunctionDefinition {
                     declaration_id,
@@ -826,7 +826,7 @@ impl<'a> TypeResolver<'a> {
                 ..
             } => {
                 let type_arguments =
-                    collect_turbofish_arguments(self.code_id, self.context, reader)?;
+                    collect_turbofish_arguments(self.source_id, self.context, reader)?;
 
                 self.context.types.add_type(Type::Algebraic {
                     declaration_id: enum_declaration_id,
@@ -851,7 +851,7 @@ impl<'a> TypeResolver<'a> {
                     }
                     _ => {
                         return Err(CompileError::ExpectedValue {
-                            code_id: reader.code_id(),
+                            source_id: reader.source_id(),
                             syntax_id: reader.id,
                         });
                     }
@@ -871,7 +871,7 @@ impl<'a> TypeResolver<'a> {
                     }
                     _ => {
                         let type_arguments =
-                            collect_turbofish_arguments(self.code_id, self.context, reader)?;
+                            collect_turbofish_arguments(self.source_id, self.context, reader)?;
                         let algebraic_type = Type::Algebraic {
                             declaration_id: resolved,
                             type_arguments,
@@ -883,7 +883,7 @@ impl<'a> TypeResolver<'a> {
             }
             Definition::StructType { .. } => {
                 let type_arguments =
-                    collect_turbofish_arguments(self.code_id, self.context, reader)?;
+                    collect_turbofish_arguments(self.source_id, self.context, reader)?;
 
                 self.context.types.add_type(Type::Algebraic {
                     declaration_id,
@@ -896,7 +896,7 @@ impl<'a> TypeResolver<'a> {
         };
 
         self.context
-            .add_type_binding(self.code_id, reader.id, type_id);
+            .add_type_binding(self.source_id, reader.id, type_id);
 
         Ok(type_id)
     }
@@ -910,7 +910,7 @@ impl<'a> TypeResolver<'a> {
         for (field_name, field_value) in name_expression_pairs {
             let field_declaration_id = *self
                 .context
-                .get_declaration_binding(&(self.code_id, field_name.id))?;
+                .get_declaration_binding(&(self.source_id, field_name.id))?;
             let field_declaration = self
                 .context
                 .declarations
@@ -928,7 +928,7 @@ impl<'a> TypeResolver<'a> {
 
         let declaration_id = *self
             .context
-            .get_declaration_binding(&(self.code_id, path.id))?;
+            .get_declaration_binding(&(self.source_id, path.id))?;
         let struct_type = Type::Algebraic {
             declaration_id,
             type_arguments: TypeMembers::default(),
@@ -936,7 +936,7 @@ impl<'a> TypeResolver<'a> {
         let type_id = self.context.types.add_type(struct_type);
 
         self.context
-            .add_type_binding(self.code_id, reader.id, type_id);
+            .add_type_binding(self.source_id, reader.id, type_id);
 
         Ok(type_id)
     }
@@ -951,7 +951,7 @@ impl<'a> TypeResolver<'a> {
         };
 
         self.context
-            .add_type_binding(self.code_id, reader.id, type_id);
+            .add_type_binding(self.source_id, reader.id, type_id);
 
         Ok(type_id)
     }
@@ -969,7 +969,7 @@ impl<'a> TypeResolver<'a> {
         }
 
         self.context
-            .add_type_binding(self.code_id, reader.id, block_type_id);
+            .add_type_binding(self.source_id, reader.id, block_type_id);
 
         Ok(block_type_id)
     }
@@ -1000,12 +1000,12 @@ impl<'a> TypeResolver<'a> {
 
             self.unify_types(then_type_id, Some(then_branch), else_type_id, else_branch)?;
             self.context
-                .add_type_binding(self.code_id, reader.id, then_type_id);
+                .add_type_binding(self.source_id, reader.id, then_type_id);
 
             Ok(then_type_id)
         } else {
             self.context
-                .add_type_binding(self.code_id, reader.id, TypeId::UNIT);
+                .add_type_binding(self.source_id, reader.id, TypeId::UNIT);
 
             Ok(TypeId::UNIT)
         }
@@ -1020,7 +1020,7 @@ impl<'a> TypeResolver<'a> {
         self.unify_types(left_type_id, Some(reader), right_type_id, right)?;
 
         self.context
-            .add_type_binding(self.code_id, reader.id, left_type_id);
+            .add_type_binding(self.source_id, reader.id, left_type_id);
 
         if matches!(reader.node.kind, SyntaxKind::AdditionAssignmentExpression) {
             Ok(TypeId::UNIT)
@@ -1041,7 +1041,7 @@ impl<'a> TypeResolver<'a> {
         self.unify_types(left_type_id, Some(reader), right_type_id, right)?;
 
         self.context
-            .add_type_binding(self.code_id, reader.id, TypeId::BOOLEAN);
+            .add_type_binding(self.source_id, reader.id, TypeId::BOOLEAN);
 
         Ok(TypeId::BOOLEAN)
     }
@@ -1055,7 +1055,7 @@ impl<'a> TypeResolver<'a> {
         self.unify_types(TypeId::BOOLEAN, Some(reader), left_type_id, left)?;
         self.unify_types(TypeId::BOOLEAN, Some(reader), right_type_id, right)?;
         self.context
-            .add_type_binding(self.code_id, reader.id, TypeId::BOOLEAN);
+            .add_type_binding(self.source_id, reader.id, TypeId::BOOLEAN);
 
         Ok(TypeId::BOOLEAN)
     }
@@ -1066,7 +1066,7 @@ impl<'a> TypeResolver<'a> {
         let operand_type_id = self.visit_expression(operand)?;
 
         self.context
-            .add_type_binding(self.code_id, reader.id, operand_type_id);
+            .add_type_binding(self.source_id, reader.id, operand_type_id);
 
         Ok(operand_type_id)
     }
@@ -1078,7 +1078,7 @@ impl<'a> TypeResolver<'a> {
 
         self.unify_types(TypeId::BOOLEAN, Some(reader), operand_type_id, operand)?;
         self.context
-            .add_type_binding(self.code_id, reader.id, TypeId::BOOLEAN);
+            .add_type_binding(self.source_id, reader.id, TypeId::BOOLEAN);
 
         Ok(TypeId::BOOLEAN)
     }
@@ -1091,14 +1091,14 @@ impl<'a> TypeResolver<'a> {
         self.unify_types(TypeId::BOOLEAN, Some(reader), condition_type_id, condition)?;
         self.visit_expression(body)?;
         self.context
-            .add_type_binding(self.code_id, reader.id, TypeId::UNIT);
+            .add_type_binding(self.source_id, reader.id, TypeId::UNIT);
 
         Ok(TypeId::UNIT)
     }
 
     fn visit_break_expression(&mut self, reader: SyntaxReader) -> Result<TypeId, CompileError> {
         self.context
-            .add_type_binding(self.code_id, reader.id, TypeId::UNIT);
+            .add_type_binding(self.source_id, reader.id, TypeId::UNIT);
 
         Ok(TypeId::UNIT)
     }
@@ -1131,7 +1131,7 @@ impl<'a> TypeResolver<'a> {
         }
 
         self.context
-            .add_type_binding(self.code_id, reader.id, return_type_id);
+            .add_type_binding(self.source_id, reader.id, return_type_id);
 
         Ok(return_type_id)
     }
@@ -1173,7 +1173,7 @@ impl<'a> TypeResolver<'a> {
             for type_argument in type_arguments.children() {
                 let type_argument_id = *self
                     .context
-                    .get_type_binding(&(self.code_id, type_argument.id))?;
+                    .get_type_binding(&(self.source_id, type_argument.id))?;
 
                 type_argument_ids.push(type_argument_id);
             }
@@ -1206,11 +1206,11 @@ impl<'a> TypeResolver<'a> {
         }
 
         self.context
-            .add_declaration_binding(self.code_id, method.id, method_declaration_id);
+            .add_declaration_binding(self.source_id, method.id, method_declaration_id);
         self.context
-            .add_type_binding(self.code_id, method.id, method_type_id);
+            .add_type_binding(self.source_id, method.id, method_type_id);
         self.context
-            .add_type_binding(self.code_id, reader.id, return_type_id);
+            .add_type_binding(self.source_id, reader.id, return_type_id);
 
         Ok(return_type_id)
     }
@@ -1254,19 +1254,19 @@ impl<'a> TypeResolver<'a> {
         let field_type_id = self.context.get_normalized_type(field_raw_type_id)?.0;
 
         self.context
-            .add_declaration_binding(self.code_id, field_name.id, field_declaration_id);
+            .add_declaration_binding(self.source_id, field_name.id, field_declaration_id);
         self.context
-            .add_declaration_binding(self.code_id, reader.id, field_declaration_id);
+            .add_declaration_binding(self.source_id, reader.id, field_declaration_id);
 
         self.context
-            .add_type_binding(self.code_id, reader.id, field_type_id);
+            .add_type_binding(self.source_id, reader.id, field_type_id);
 
         Ok(field_raw_type_id)
     }
 
     fn visit_self_expression(&mut self, reader: SyntaxReader) -> Result<TypeId, CompileError> {
         self.context
-            .get_type_binding(&(self.code_id, reader.id))
+            .get_type_binding(&(self.source_id, reader.id))
             .copied()
     }
 
@@ -1280,7 +1280,7 @@ impl<'a> TypeResolver<'a> {
             .add_type(Type::Reference { referenced_type_id });
 
         self.context
-            .add_type_binding(self.code_id, reader.id, type_id);
+            .add_type_binding(self.source_id, reader.id, type_id);
 
         Ok(type_id)
     }

@@ -3,7 +3,7 @@ use std::fmt::{self, Debug, Display, Formatter};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    source::CodeId,
+    sources::SourceId,
     syntax::{
         SyntaxId,
         error::SyntaxError,
@@ -15,7 +15,7 @@ use crate::{
 /// Parsed Dust source code.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SyntaxTree {
-    pub code_id: CodeId,
+    pub source_id: SourceId,
 
     /// Append-only list of syntax nodes. Each node's ID is its index in this list.
     pub(super) nodes: Vec<SyntaxNode>,
@@ -25,9 +25,9 @@ pub struct SyntaxTree {
 }
 
 impl SyntaxTree {
-    pub fn new(code_id: CodeId) -> Self {
+    pub fn new(source_id: SourceId) -> Self {
         Self {
-            code_id,
+            source_id,
             nodes: Vec::new(),
             children: Vec::new(),
         }
@@ -71,8 +71,8 @@ impl Debug for SyntaxTree {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         write!(
             f,
-            "SyntaxTree {{ code_id: {:?}, nodes: {}, children: {} }}",
-            self.code_id,
+            "SyntaxTree {{ source_id: {:?}, nodes: {}, children: {} }}",
+            self.source_id,
             self.nodes.len(),
             self.children.len()
         )
@@ -94,15 +94,15 @@ impl Display for SyntaxTree {
 }
 
 pub struct SyntaxTreeBuilder {
-    pub code_id: CodeId,
+    pub source_id: SourceId,
     nodes: Vec<SyntaxNode>,
     children: Vec<SyntaxId>,
 }
 
 impl SyntaxTreeBuilder {
-    pub fn new(code_id: CodeId) -> Self {
+    pub fn new(source_id: SourceId) -> Self {
         Self {
-            code_id,
+            source_id,
             nodes: Vec::new(),
             children: Vec::new(),
         }
@@ -110,7 +110,7 @@ impl SyntaxTreeBuilder {
 
     pub fn build(self) -> SyntaxTree {
         SyntaxTree {
-            code_id: self.code_id,
+            source_id: self.source_id,
             nodes: self.nodes,
             children: self.children,
         }

@@ -14,12 +14,12 @@ use tracing::{error, warn};
 use crate::error::DustError;
 
 #[derive(Debug, Clone)]
-pub struct Source<'src> {
+pub struct Sources<'src> {
     program_name: String,
-    code: Vec<Code<'src>>,
+    code: Vec<Source<'src>>,
 }
 
-impl<'src> Source<'src> {
+impl<'src> Sources<'src> {
     pub fn new(program_name: String) -> Self {
         Self {
             program_name,
@@ -46,56 +46,56 @@ impl<'src> Source<'src> {
         self.code.len()
     }
 
-    pub fn code(&self) -> &[Code<'src>] {
+    pub fn code(&self) -> &[Source<'src>] {
         &self.code
     }
 
-    pub fn add_code(&mut self, file: Code<'src>) -> CodeId {
-        let id = CodeId(self.code.len() as u32);
+    pub fn add_code(&mut self, file: Source<'src>) -> SourceId {
+        let id = SourceId(self.code.len() as u32);
 
         self.code.push(file);
 
         id
     }
 
-    pub fn get_code(&self, code_id: CodeId) -> &Code<'src> {
-        &self.code[code_id.0 as usize]
+    pub fn get_code(&self, source_id: SourceId) -> &Source<'src> {
+        &self.code[source_id.0 as usize]
     }
 
     pub fn get_content(&self, position: Position) -> Result<&str, SourceError> {
-        self.get_code(position.code_id).get_str(position.span)
+        self.get_code(position.source_id).get_str(position.span)
     }
 
-    pub fn set_utf8_validated(&mut self, code_id: CodeId) {
-        if let Some(code) = self.code.get_mut(code_id.0 as usize) {
+    pub fn set_utf8_validated(&mut self, source_id: SourceId) {
+        if let Some(code) = self.code.get_mut(source_id.0 as usize) {
             code.set_utf8_validated(true);
         }
     }
 
-    pub fn ids(&self) -> impl Iterator<Item = CodeId> {
-        (0..self.code.len() as u32).map(CodeId)
+    pub fn ids(&self) -> impl Iterator<Item = SourceId> {
+        (0..self.code.len() as u32).map(SourceId)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (CodeId, &Code<'src>)> {
+    pub fn iter(&self) -> impl Iterator<Item = (SourceId, &Source<'src>)> {
         self.code
             .iter()
             .enumerate()
-            .map(|(index, file)| (CodeId(index as u32), file))
+            .map(|(index, file)| (SourceId(index as u32), file))
     }
 
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = (CodeId, &mut Code<'src>)> {
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (SourceId, &mut Source<'src>)> {
         self.code
             .iter_mut()
             .enumerate()
-            .map(|(index, file)| (CodeId(index as u32), file))
+            .map(|(index, file)| (SourceId(index as u32), file))
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct CodeId(u32);
+pub struct SourceId(u32);
 
-impl CodeId {
-    pub const MAIN: Self = CodeId(0);
+impl SourceId {
+    pub const MAIN: Self = SourceId(0);
 
     pub fn index(self) -> u32 {
         self.0
@@ -103,12 +103,12 @@ impl CodeId {
 }
 
 #[derive(Clone, Debug)]
-pub struct Code<'src> {
-    inner: CodeInner<'src>,
+pub struct Source<'src> {
+    inner: SourceInner<'src>,
     utf8_validated: bool,
 }
 
-impl<'src> Code<'src> {
+impl<'src> Source<'src> {
     pub fn file<P: AsRef<Path>>(path: P) -> Result<Self, SourceError> {
         let path = path
             .as_ref()
@@ -139,29 +139,29 @@ impl<'src> Code<'src> {
                 io_error: error.kind(),
             })?;
 
-        Ok(Code {
-            inner: CodeInner::File { path, content },
+        Ok(Source {
+            inner: SourceInner::File { path, content },
             utf8_validated: false,
         })
     }
 
     pub fn unvalidated(name: &'src str, content: &'src [u8]) -> Self {
-        Code {
-            inner: CodeInner::Borrowed { name, content },
+        Source {
+            inner: SourceInner::Borrowed { name, content },
             utf8_validated: false,
         }
     }
 
     pub fn unvalidated_owned(name: &'src str, content: Vec<u8>) -> Self {
-        Code {
-            inner: CodeInner::Owned { name, content },
+        Source {
+            inner: SourceInner::Owned { name, content },
             utf8_validated: false,
         }
     }
 
     pub const fn validated(name: &'src str, content: &'src str) -> Self {
-        Code {
-            inner: CodeInner::Borrowed {
+        Source {
+            inner: SourceInner::Borrowed {
                 name,
                 content: content.as_bytes(),
             },
@@ -170,8 +170,8 @@ impl<'src> Code<'src> {
     }
 
     pub fn validated_owned(name: &'src str, content: String) -> Self {
-        Code {
-            inner: CodeInner::Owned {
+        Source {
+            inner: SourceInner::Owned {
                 name,
                 content: content.into_bytes(),
             },
@@ -181,15 +181,15 @@ impl<'src> Code<'src> {
 
     pub fn path(&self) -> Option<&Path> {
         match &self.inner {
-            CodeInner::File { path, .. } => Some(path),
+            SourceInner::File { path, .. } => Some(path),
             _ => None,
         }
     }
 
     pub fn file_name(&self) -> &str {
         match &self.inner {
-            CodeInner::Borrowed { name, .. } | CodeInner::Owned { name, .. } => name,
-            CodeInner::File { path, .. } => path
+            SourceInner::Borrowed { name, .. } | SourceInner::Owned { name, .. } => name,
+            SourceInner::File { path, .. } => path
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("<invalid file name>"),
@@ -198,8 +198,10 @@ impl<'src> Code<'src> {
 
     pub fn path_or_name(&self) -> Cow<'_, str> {
         match &self.inner {
-            CodeInner::Borrowed { name, .. } | CodeInner::Owned { name, .. } => Cow::Borrowed(name),
-            CodeInner::File { path, .. } => path.to_string_lossy(),
+            SourceInner::Borrowed { name, .. } | SourceInner::Owned { name, .. } => {
+                Cow::Borrowed(name)
+            }
+            SourceInner::File { path, .. } => path.to_string_lossy(),
         }
     }
 
@@ -236,8 +238,8 @@ impl<'src> Code<'src> {
 
     pub fn content_as_bytes(&self) -> &[u8] {
         match &self.inner {
-            CodeInner::Borrowed { content, .. } => content,
-            CodeInner::File { content, .. } | CodeInner::Owned { content, .. } => content,
+            SourceInner::Borrowed { content, .. } => content,
+            SourceInner::File { content, .. } | SourceInner::Owned { content, .. } => content,
         }
     }
 
@@ -265,21 +267,21 @@ impl<'src> Code<'src> {
         }
 
         match &self.inner {
-            CodeInner::Borrowed { name, content } => {
+            SourceInner::Borrowed { name, content } => {
                 if self.utf8_validated {
                     unsafe { str::from_utf8_unchecked(content) }
                 } else {
                     handle_utf8_validation(name, content)
                 }
             }
-            CodeInner::Owned { name, content } => {
+            SourceInner::Owned { name, content } => {
                 if self.utf8_validated {
                     unsafe { str::from_utf8_unchecked(content) }
                 } else {
                     handle_utf8_validation(name, content)
                 }
             }
-            CodeInner::File { path, content } => {
+            SourceInner::File { path, content } => {
                 if self.utf8_validated {
                     unsafe { str::from_utf8_unchecked(content) }
                 } else {
@@ -290,7 +292,7 @@ impl<'src> Code<'src> {
     }
 }
 
-impl Debug for CodeInner<'_> {
+impl Debug for SourceInner<'_> {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         match self {
             Self::File { path, content } => f
@@ -313,7 +315,7 @@ impl Debug for CodeInner<'_> {
 }
 
 #[derive(Clone)]
-pub enum CodeInner<'src> {
+pub enum SourceInner<'src> {
     File {
         path: PathBuf,
         content: Vec<u8>,
@@ -328,21 +330,21 @@ pub enum CodeInner<'src> {
     },
 }
 
-/// Represents a slice of a file's content that can be read from `Source`.
+/// Represents a slice of a file's content.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Position {
-    pub code_id: CodeId,
+    pub source_id: SourceId,
     pub span: Span,
 }
 
 impl Position {
-    pub fn new(code_id: CodeId, span: Span) -> Self {
-        Self { code_id, span }
+    pub fn new(source_id: SourceId, span: Span) -> Self {
+        Self { source_id, span }
     }
 
     pub fn shrink(self, offset: u32) -> Position {
         Position {
-            code_id: self.code_id,
+            source_id: self.source_id,
             span: self.span.shrink(offset),
         }
     }

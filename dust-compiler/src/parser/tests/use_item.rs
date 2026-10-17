@@ -1,6 +1,6 @@
 use crate::{
     parser::parse,
-    source::Span,
+    sources::Span,
     syntax::{SyntaxId, node::SyntaxKind::*},
 };
 

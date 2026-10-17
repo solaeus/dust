@@ -1,11 +1,8 @@
 use crate::{
     function_wrapper,
     parser::parse,
-    source::Span,
-    syntax::{
-        SyntaxId,
-        node::SyntaxKind::*,
-    },
+    sources::Span,
+    syntax::{SyntaxId, node::SyntaxKind::*},
 };
 
 #[test]

@@ -1,7 +1,7 @@
 use crate::{
     function_wrapper,
     parser::parse,
-    source::Span,
+    sources::Span,
     syntax::{
         SyntaxId,
         node::{SyntaxChildren, SyntaxKind::*},

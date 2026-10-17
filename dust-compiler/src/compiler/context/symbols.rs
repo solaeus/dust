@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     compiler::error::CompileError,
-    source::{Position, Span},
+    sources::{Position, Span},
 };
 
 #[derive(Debug)]
@@ -91,7 +91,7 @@ impl Symbols {
         let _ = write!(
             &mut self.pool,
             "impl{type_name}@{}:{}",
-            position.code_id.index(),
+            position.source_id.index(),
             position.span
         );
 

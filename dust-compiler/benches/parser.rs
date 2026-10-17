@@ -1,7 +1,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use dust_compiler::{lexer::Lexer, parser::Parser, source::CodeId};
+use dust_compiler::{lexer::Lexer, parser::Parser, sources::SourceId};
 
 const SOURCE: &[u8] = include_bytes!("../../examples/eratosthenes_sieve.ds");
 
@@ -13,7 +13,7 @@ const BENCHES: [(&str, usize); 3] = [
 
 fn parse_bench(source: &[u8]) {
     let mut errors = Vec::new();
-    let _syntax_tree = Parser::new(CodeId::MAIN, Lexer::unvalidated(source), &mut errors).parse();
+    let _syntax_tree = Parser::new(SourceId::MAIN, Lexer::unvalidated(source), &mut errors).parse();
 
     assert!(errors.is_empty(), "{errors:#?}");
 }

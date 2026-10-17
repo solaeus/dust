@@ -10,7 +10,7 @@ use crate::{
     },
     instruction::NativeFunction,
     optimize_inline_capacity,
-    source::{CodeId, Position},
+    sources::{Position, SourceId},
     syntax::SyntaxId,
 };
 
@@ -355,7 +355,7 @@ pub enum FunctionKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ModuleKind {
-    File { code_id: CodeId },
+    File { source_id: SourceId },
     Inline,
 }
 

@@ -2,7 +2,7 @@ use annotate_snippets::{AnnotationKind, Group, Level, Snippet};
 
 use crate::{
     error::DustError,
-    source::{Position, Source, SourceError},
+    sources::{Position, SourceError, Sources},
     syntax::node::SyntaxKind,
     token::TokenKind,
 };
@@ -44,13 +44,13 @@ impl From<SourceError> for ParseError {
 }
 
 impl<'src> DustError<'src> for ParseError {
-    type Info = &'src Source<'src>;
+    type Info = &'src Sources<'src>;
 
     fn add_report(&self, source: Self::Info, groups: &mut Vec<Group<'src>>) {
         match self {
             ParseError::InvalidUtf8 { position } => {
                 let title = "Invalid UTF-8 sequence".to_string();
-                let file = source.get_code(position.code_id);
+                let file = source.get_code(position.source_id);
 
                 let group = Group::with_title(Level::ERROR.primary_title(title)).element(
                     Snippet::source(file.content_as_str())
@@ -71,7 +71,7 @@ impl<'src> DustError<'src> for ParseError {
                 position,
             } => {
                 let title = "Expected a different token".to_string();
-                let file = source.get_code(position.code_id);
+                let file = source.get_code(position.source_id);
 
                 let group = Group::with_title(Level::ERROR.primary_title(title)).element(
                     Snippet::source(file.content_as_str())
@@ -92,7 +92,7 @@ impl<'src> DustError<'src> for ParseError {
                 position,
             } => {
                 let title = "Expected a different token".to_string();
-                let file = source.get_code(position.code_id);
+                let file = source.get_code(position.source_id);
 
                 let expected_list = expected
                     .iter()
@@ -124,7 +124,7 @@ impl<'src> DustError<'src> for ParseError {
             }
             ParseError::UnexpectedToken { position, found } => {
                 let title = "Unexpected token".to_string();
-                let file = source.get_code(position.code_id);
+                let file = source.get_code(position.source_id);
                 let group = Group::with_title(Level::ERROR.primary_title(title)).element(
                     Snippet::source(file.content_as_str())
                         .path(file.path_or_name())
@@ -140,7 +140,7 @@ impl<'src> DustError<'src> for ParseError {
             }
             ParseError::ExpectedItem { position, found } => {
                 let title = format!("Expected an item, but found {found}");
-                let file = source.get_code(position.code_id);
+                let file = source.get_code(position.source_id);
                 let group = Group::with_title(Level::ERROR.primary_title(title)).element(
                     Snippet::source(file.content_as_str())
                         .annotation(AnnotationKind::Primary.span(position.span.as_usize_range())),
@@ -153,7 +153,7 @@ impl<'src> DustError<'src> for ParseError {
                     Some(found) => format!("Expected an expression, but found {found}"),
                     None => "Expected an expression".to_string(),
                 };
-                let file = source.get_code(position.code_id);
+                let file = source.get_code(position.source_id);
                 let group = Group::with_title(Level::ERROR.primary_title(title)).element(
                     Snippet::source(file.content_as_str())
                         .annotation(AnnotationKind::Primary.span(position.span.as_usize_range())),

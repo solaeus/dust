@@ -71,19 +71,16 @@ pub enum Command {
 #[derive(Args)]
 #[group(multiple = false)]
 pub struct InputOptions {
-    /// Evaluate source code as a command-line argument
-    ///
-    /// This wraps the input in a `main` function, so you can use statements and expressions
-    /// directly. You cannot define another `main` function.
-    #[arg(short, long, value_name = "INPUT")]
+    /// Wraps SOURCE in a "main" function, allowing expressions to be used directly.
+    #[arg(short, long, value_name = "SOURCE")]
     pub eval: Option<String>,
 
     /// Evaluate source code as a command-line argument
     ///
     /// This does not modify the input in any way, so you must provide a complete program with a
     /// `main` function.
-    #[arg(long, value_name = "INPUT")]
-    pub eval_full: Option<String>,
+    #[arg(long, value_name = "SOURCE")]
+    pub source: Option<String>,
 
     /// Read source code from stdin
     #[arg(long)]
@@ -96,7 +93,7 @@ pub struct InputOptions {
 impl InputOptions {
     pub fn join(mut self, other: InputOptions) -> Self {
         self.eval = self.eval.or(other.eval);
-        self.eval_full = self.eval_full.or(other.eval_full);
+        self.source = self.source.or(other.source);
         self.stdin = self.stdin || other.stdin;
         self.path = self.path.or(other.path);
 

@@ -26,7 +26,7 @@ use crate::{
     constants::value::ConstantValue,
     dust_type::{DustEnumType, DustFunctionType, DustStructType, DustStructTypeFields, DustType},
     instruction::OperandType,
-    source::{CodeId, Position},
+    sources::{Position, SourceId},
     syntax::{SyntaxId, reader::SyntaxReader},
 };
 
@@ -38,8 +38,8 @@ pub struct Context {
     pub type_parameter_map: HashMap<DeclarationId, TypeId, FxBuildHasher>,
     pub implementations: HashMap<DeclarationId, DeclarationId::SmallVec, FxBuildHasher>,
 
-    declaration_bindings: HashMap<(CodeId, SyntaxId), DeclarationId, FxBuildHasher>,
-    type_bindings: HashMap<(CodeId, SyntaxId), TypeId, FxBuildHasher>,
+    declaration_bindings: HashMap<(SourceId, SyntaxId), DeclarationId, FxBuildHasher>,
+    type_bindings: HashMap<(SourceId, SyntaxId), TypeId, FxBuildHasher>,
 
     constant_item_values: HashMap<DeclarationId, ConstantValue, FxBuildHasher>,
 }
@@ -65,35 +65,35 @@ impl Context {
 
     pub fn add_declaration_binding(
         &mut self,
-        code_id: CodeId,
+        source_id: SourceId,
         syntax_id: SyntaxId,
         declaration_id: DeclarationId,
     ) {
         self.declaration_bindings
-            .insert((code_id, syntax_id), declaration_id);
+            .insert((source_id, syntax_id), declaration_id);
     }
 
     pub fn get_declaration_binding(
         &self,
-        ids: &(CodeId, SyntaxId),
+        ids: &(SourceId, SyntaxId),
     ) -> Result<&DeclarationId, CompileError> {
         self.declaration_bindings
             .get(ids)
             .ok_or(CompileError::MissingDeclarationBinding {
-                code_id: ids.0,
+                source_id: ids.0,
                 syntax_id: ids.1,
             })
     }
 
-    pub fn add_type_binding(&mut self, code_id: CodeId, syntax_id: SyntaxId, type_id: TypeId) {
-        self.type_bindings.insert((code_id, syntax_id), type_id);
+    pub fn add_type_binding(&mut self, source_id: SourceId, syntax_id: SyntaxId, type_id: TypeId) {
+        self.type_bindings.insert((source_id, syntax_id), type_id);
     }
 
-    pub fn get_type_binding(&self, ids: &(CodeId, SyntaxId)) -> Result<&TypeId, CompileError> {
+    pub fn get_type_binding(&self, ids: &(SourceId, SyntaxId)) -> Result<&TypeId, CompileError> {
         self.type_bindings
             .get(ids)
             .ok_or(CompileError::MissingTypeBinding {
-                code_id: ids.0,
+                source_id: ids.0,
                 syntax_id: ids.1,
             })
     }

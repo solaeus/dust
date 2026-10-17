@@ -25,12 +25,12 @@ macro_rules! assert_program_eq {
     ($code: literal, prototypes: $prototypes: expr, return_type: $return_type: expr) => {
         use $crate::{
             compiler::Compiler,
-            source::{Code, Source},
+            sources::{Source, Sources},
         };
 
-        let mut source = Source::new("test_program".to_string());
+        let mut source = Sources::new("test_program".to_string());
 
-        source.add_code(Code::validated("test", $code));
+        source.add_code(Source::validated("test", $code));
 
         let program = Compiler::new(source).compile().unwrap();
 

@@ -15,7 +15,7 @@ pub mod lexer;
 pub mod parser;
 pub mod program;
 pub mod prototype;
-pub mod source;
+pub mod sources;
 pub mod syntax;
 pub mod token;
 

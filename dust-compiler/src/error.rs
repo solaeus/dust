@@ -8,7 +8,7 @@ use crate::{
     compiler::{context::Context, error::CompileError},
     constants::ConstantsError,
     parser::error::ParseError,
-    source::{Source, SourceError},
+    sources::{SourceError, Sources},
     syntax::{Syntax, error::SyntaxError},
 };
 
@@ -128,12 +128,12 @@ impl From<MissingErrorContext> for ErrorKind {
 #[derive(Debug)]
 pub enum ErrorContext<'src> {
     None,
-    Source(Source<'src>),
-    Full(Source<'src>, Syntax, Box<Context>),
+    Source(Sources<'src>),
+    Full(Sources<'src>, Syntax, Box<Context>),
 }
 
 impl<'src> ErrorContext<'src> {
-    pub fn parts(&self) -> (Option<&Source<'src>>, Option<&Syntax>, Option<&Context>) {
+    pub fn parts(&self) -> (Option<&Sources<'src>>, Option<&Syntax>, Option<&Context>) {
         match self {
             ErrorContext::None => (None, None, None),
             ErrorContext::Source(source) => (Some(source), None, None),

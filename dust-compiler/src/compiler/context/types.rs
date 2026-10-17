@@ -287,9 +287,6 @@ pub enum Type {
     /// `bool`: `true` or `false` values.
     Boolean,
 
-    /// `char`: the Unicode scalar value type.
-    Character,
-
     /// `i8`, `i16`, `i32`, `i64` and `i128`, which represent signed integers.
     SignedInteger(SignedIntegerType),
 
@@ -299,6 +296,9 @@ pub enum Type {
     /// `f32` and `f64`, which represent floating point numbers.
     Float(FloatType),
 
+    /// `char`: the Unicode scalar value type.
+    Character,
+
     /// The never type, which represents expressions that never return (i.e. infinite loops, panics
     /// and process termination).
     ///
@@ -307,12 +307,12 @@ pub enum Type {
 
     /// An anonymous heterogeneous product type.
     ///
-    /// `()`, `(i32, T)`, `(f64, bool, char)`, etc.
+    /// `()`, `(i32, i32)`, `(f64, bool, char)`, etc.
     Tuple {
         element_types: TypeMembers,
     },
 
-    /// An anonymous homogeneous product type with a fixed length.
+    /// An anonymous homogeneous product type.
     ///
     /// `[T; N]`
     Array {
@@ -335,16 +335,16 @@ pub enum Type {
 
     /// The anonymous type of a closure expression.
     ///
-    /// `|x: T| x + 1`
+    /// `|x: i32| x + 1`
     Closure {
         value_parameters: TypeMembers,
         return_type_id: TypeId,
     },
 
     /// A common type with which function definition types and closure types are compatible. The
-    /// user cannot write function definition or closure types, they are created from `fn` items and
-    /// closure expressions. Instead, the user writes function types and the compiler recognizes
-    /// matching function definition and closure types as compatible.
+    /// user cannot write function definition or closure types, they are created by the compiler for
+    /// call expressions and closure expressions, respectively. Instead, the user writes a function
+    /// type and passes either a function or closure as the value.
     ///
     /// `fn(T) -> T`
     ///

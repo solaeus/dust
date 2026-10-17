@@ -5,7 +5,7 @@ use std::{fmt::Write, hint::black_box};
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use dust_compiler::{
     compiler::Compiler,
-    source::{Code, Source},
+    sources::{Source, Sources},
 };
 
 const SIEVE_COUNTS: [usize; 3] = [10, 100, 1000];
@@ -68,9 +68,9 @@ fn eratosthenes_sieve_{count}() -> i32 {{
 }
 
 fn compiler_bench(content: &[u8]) {
-    let mut source = Source::new("bench".to_string());
+    let mut source = Sources::new("bench".to_string());
 
-    source.add_code(Code::unvalidated("eratosthenes_sieve.ds", content));
+    source.add_code(Source::unvalidated("eratosthenes_sieve.ds", content));
 
     Compiler::new(source).compile().unwrap();
 }

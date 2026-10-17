@@ -12,7 +12,7 @@ use crate::{
         value_creation::create_usize_from_decimal,
     },
     error::ErrorKind,
-    source::{Code, CodeId, Position, Source},
+    sources::{Position, Source, SourceId, Sources},
     syntax::{
         components::{
             ArrayExpression, ArrayRepeatExpression, ArrayType, AssignmentExpression,
@@ -32,17 +32,17 @@ use crate::{
 };
 
 pub struct DeclarationResolver<'a, 'src> {
-    code_id: CodeId,
+    source_id: SourceId,
 
-    source: &'a mut Source<'src>,
+    source: &'a mut Sources<'src>,
 
     context: &'a mut Context,
 
     errors: &'a mut Vec<ErrorKind>,
 
-    worklist: &'a mut Vec<WorklistEntry>,
-
     forward_references: &'a mut Vec<DeclarationId>,
+
+    worklist: &'a mut Vec<FileModule>,
 
     current_scope_id: ScopeId,
 
@@ -51,16 +51,16 @@ pub struct DeclarationResolver<'a, 'src> {
 
 impl<'a, 'src> DeclarationResolver<'a, 'src> {
     pub fn new(
-        code_id: CodeId,
-        source: &'a mut Source<'src>,
+        source_id: SourceId,
+        source: &'a mut Sources<'src>,
         context: &'a mut Context,
-        worklist: &'a mut Vec<WorklistEntry>,
         forward_references: &'a mut Vec<DeclarationId>,
+        worklist: &'a mut Vec<FileModule>,
         errors: &'a mut Vec<ErrorKind>,
         starting_scope_id: ScopeId,
     ) -> Self {
         Self {
-            code_id,
+            source_id,
             source,
             context,
             worklist,
@@ -134,7 +134,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
         );
 
         self.context
-            .add_declaration_binding(self.code_id, reader.id, module_declaration_id);
+            .add_declaration_binding(self.source_id, reader.id, module_declaration_id);
 
         if let Some(module_body) = body {
             self.enter_scope(Barrier::Module);
@@ -158,7 +158,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                 },
             );
         } else {
-            let current_path = self.source.get_code(self.code_id).path_or_name();
+            let current_path = self.source.get_code(self.source_id).path_or_name();
             let current_path = Path::new(current_path.as_ref());
             let module_path_base =
                 current_path
@@ -168,11 +168,11 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                         position: name.position(),
                     })?;
             let module_path = module_path_base.join(module_name_str);
-            let module_file = Code::file(module_path)?;
-            let module_code_id = self.source.add_code(module_file);
+            let module_file = Source::file(module_path)?;
+            let module_source_id = self.source.add_code(module_file);
 
-            self.worklist.push(WorklistEntry {
-                module_code_id,
+            self.worklist.push(FileModule {
+                module_source_id,
                 module_declaration_id,
                 parent_scope_id: self.current_scope_id,
                 public,
@@ -185,7 +185,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
     fn visit_use_item(&mut self, reader: SyntaxReader) -> Result<(), CompileError> {
         let UseItem { public, path } = reader.as_component()?;
 
-        let file = self.source.get_code(path.code_id());
+        let file = self.source.get_code(path.source_id());
         let mut path_segments = path.children();
 
         let first_segment = path_segments.next().ok_or(CompileError::ExpectedSyntax {
@@ -229,12 +229,12 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                 public,
                 source_declaration_id: current_declaration_id,
             },
-            Some((Position::new(reader.code_id(), current_span), reader.id)),
+            Some((Position::new(reader.source_id(), current_span), reader.id)),
             self.current_scope_id,
         );
 
         self.context
-            .add_declaration_binding(self.code_id, reader.id, use_declaration_id);
+            .add_declaration_binding(self.source_id, reader.id, use_declaration_id);
 
         Ok(())
     }
@@ -265,77 +265,79 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
         } else {
             None
         };
-        let (value_parameters_scope_id, function_kind) = if let Some(value_parameters) =
-            value_parameters
-        {
-            let ValueParameters { parameters } = value_parameters.as_component()?;
-            let mut function_kind = FunctionKind::Function;
+        let (value_parameters_scope_id, function_kind) =
+            if let Some(value_parameters) = value_parameters {
+                let ValueParameters { parameters } = value_parameters.as_component()?;
+                let mut function_kind = FunctionKind::Function;
 
-            self.enter_scope(Barrier::Members);
+                self.enter_scope(Barrier::Members);
 
-            for parameter in parameters {
-                match parameter.as_component()? {
-                    ValueParameter::SelfParameter(self_parameter) => {
-                        function_kind = FunctionKind::Method;
+                for parameter in parameters {
+                    match parameter.as_component()? {
+                        ValueParameter::SelfParameter(self_parameter) => {
+                            function_kind = FunctionKind::Method;
 
-                        let OuterDeclaration::Impl {
-                            self_declaration_id,
-                            self_type_id,
-                            ..
-                        } = self.outer
-                        else {
-                            return Err(CompileError::SelfTypeOutsideOfImpl {
-                                position: value_parameters.position(),
-                            });
-                        };
-                        let self_type_id =
-                            if self_parameter.node.kind == SyntaxKind::SelfReferenceParameter {
-                                self.context.types.add_type(Type::Reference {
-                                    referenced_type_id: self_type_id,
-                                })
-                            } else {
-                                self_type_id
+                            let OuterDeclaration::Impl {
+                                self_declaration_id,
+                                self_type_id,
+                                ..
+                            } = self.outer
+                            else {
+                                return Err(CompileError::SelfTypeOutsideOfImpl {
+                                    position: value_parameters.position(),
+                                });
                             };
+                            let self_type_id =
+                                if self_parameter.node.kind == SyntaxKind::SelfReferenceParameter {
+                                    self.context.types.add_type(Type::Reference {
+                                        referenced_type_id: self_type_id,
+                                    })
+                                } else {
+                                    self_type_id
+                                };
 
-                        self.context.add_declaration_binding(
-                            self.code_id,
-                            self_parameter.id,
-                            self_declaration_id,
-                        );
-                        self.context.add_type_binding(
-                            self.code_id,
-                            self_parameter.id,
-                            self_type_id,
-                        );
-                    }
-                    ValueParameter::Named {
-                        name,
-                        type_notation,
-                    } => {
-                        let name_str = self.source.get_content(name.position())?;
-                        let symbol_id = self.context.symbols.add_symbol(name_str);
-                        let type_id = self.visit_type(type_notation)?;
-                        let declaration_id = self.context.add_scoped_declaration(
-                            symbol_id,
-                            Definition::Local {
-                                mutable: false,
-                                shadowed: None,
-                                type_id,
-                            },
-                            Some((name.position(), name.id)),
-                            self.current_scope_id,
-                        );
+                            self.context.add_declaration_binding(
+                                self.source_id,
+                                self_parameter.id,
+                                self_declaration_id,
+                            );
+                            self.context.add_type_binding(
+                                self.source_id,
+                                self_parameter.id,
+                                self_type_id,
+                            );
+                        }
+                        ValueParameter::Named {
+                            name,
+                            type_notation,
+                        } => {
+                            let name_str = self.source.get_content(name.position())?;
+                            let symbol_id = self.context.symbols.add_symbol(name_str);
+                            let type_id = self.visit_type(type_notation)?;
+                            let declaration_id = self.context.add_scoped_declaration(
+                                symbol_id,
+                                Definition::Local {
+                                    mutable: false,
+                                    shadowed: None,
+                                    type_id,
+                                },
+                                Some((name.position(), name.id)),
+                                self.current_scope_id,
+                            );
 
-                        self.context
-                            .add_declaration_binding(self.code_id, name.id, declaration_id);
+                            self.context.add_declaration_binding(
+                                self.source_id,
+                                name.id,
+                                declaration_id,
+                            );
+                        }
                     }
                 }
-            }
 
-            (Some(self.current_scope_id), function_kind)
-        } else {
-            (None, FunctionKind::Function)
-        };
+                (Some(self.current_scope_id), function_kind)
+            } else {
+                (None, FunctionKind::Function)
+            };
         let return_type_id = if let Some(return_type) = return_type {
             self.visit_type(return_type)?
         } else {
@@ -388,7 +390,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
             },
         );
         self.context
-            .add_declaration_binding(self.code_id, name.id, function_declaration_id);
+            .add_declaration_binding(self.source_id, name.id, function_declaration_id);
 
         Ok(function_declaration_id)
     }
@@ -461,7 +463,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                         );
 
                         self.context.add_declaration_binding(
-                            self.code_id,
+                            self.source_id,
                             field_name.id,
                             field_declaration_id,
                         );
@@ -493,7 +495,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
             },
         );
         self.context
-            .add_declaration_binding(self.code_id, reader.id, struct_declaration_id);
+            .add_declaration_binding(self.source_id, reader.id, struct_declaration_id);
 
         Ok(())
     }
@@ -541,7 +543,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
             },
         );
         self.context
-            .add_declaration_binding(self.code_id, name.id, enum_declaration_id);
+            .add_declaration_binding(self.source_id, name.id, enum_declaration_id);
 
         Ok(())
     }
@@ -588,7 +590,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
             );
 
             self.context.add_declaration_binding(
-                self.code_id,
+                self.source_id,
                 type_parameter.id,
                 type_parameter_declaration_id,
             );
@@ -621,8 +623,11 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                     self.current_scope_id,
                 );
 
-                self.context
-                    .add_declaration_binding(self.code_id, name.id, variant_declaration_id);
+                self.context.add_declaration_binding(
+                    self.source_id,
+                    name.id,
+                    variant_declaration_id,
+                );
 
                 Ok(variant_declaration_id)
             }
@@ -667,8 +672,11 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                         kind: VariantKind::TupleFields,
                     },
                 );
-                self.context
-                    .add_declaration_binding(self.code_id, name.id, variant_declaration_id);
+                self.context.add_declaration_binding(
+                    self.source_id,
+                    name.id,
+                    variant_declaration_id,
+                );
 
                 Ok(variant_declaration_id)
             }
@@ -714,8 +722,11 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                         kind: VariantKind::NamedFields,
                     },
                 );
-                self.context
-                    .add_declaration_binding(self.code_id, name.id, variant_declaration_id);
+                self.context.add_declaration_binding(
+                    self.source_id,
+                    name.id,
+                    variant_declaration_id,
+                );
 
                 Ok(variant_declaration_id)
             }
@@ -753,7 +764,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
         );
 
         self.context
-            .add_declaration_binding(self.code_id, name.id, const_declaration_id);
+            .add_declaration_binding(self.source_id, name.id, const_declaration_id);
 
         Ok(const_declaration_id)
     }
@@ -768,7 +779,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
 
         let Some(aliased_type) = aliased_type else {
             return Err(CompileError::ExpectedValue {
-                code_id: reader.code_id(),
+                source_id: reader.source_id(),
                 syntax_id: reader.id,
             });
         };
@@ -799,7 +810,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
         );
 
         self.context
-            .add_declaration_binding(self.code_id, name.id, type_alias_declaration_id);
+            .add_declaration_binding(self.source_id, name.id, type_alias_declaration_id);
 
         Ok(type_alias_declaration_id)
     }
@@ -888,7 +899,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                     } = child.as_component()?;
                     let Some(aliased_type) = aliased_type else {
                         return Err(CompileError::ExpectedValue {
-                            code_id: child.code_id(),
+                            source_id: child.source_id(),
                             syntax_id: child.id,
                         });
                     };
@@ -913,7 +924,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                     );
 
                     self.context.add_declaration_binding(
-                        self.code_id,
+                        self.source_id,
                         name.id,
                         type_declaration_id,
                     );
@@ -969,7 +980,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
             .declarations
             .set_reserved_declaration(impl_declaration_id, definition);
         self.context
-            .add_declaration_binding(self.code_id, reader.id, impl_declaration_id);
+            .add_declaration_binding(self.source_id, reader.id, impl_declaration_id);
         self.context
             .implementations
             .entry(self_declaration_id)
@@ -1067,7 +1078,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                     );
 
                     self.context.add_declaration_binding(
-                        self.code_id,
+                        self.source_id,
                         name.id,
                         type_declaration_id,
                     );
@@ -1099,7 +1110,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                     );
 
                     self.context.add_declaration_binding(
-                        self.code_id,
+                        self.source_id,
                         name.id,
                         const_declaration_id,
                     );
@@ -1132,7 +1143,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
             },
         );
         self.context
-            .add_declaration_binding(self.code_id, name.id, trait_declaration_id);
+            .add_declaration_binding(self.source_id, name.id, trait_declaration_id);
 
         Ok(())
     }
@@ -1189,7 +1200,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
         );
 
         self.context
-            .add_declaration_binding(self.code_id, name.id, declaration_id);
+            .add_declaration_binding(self.source_id, name.id, declaration_id);
 
         Ok(())
     }
@@ -1332,7 +1343,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
         };
 
         self.context
-            .add_declaration_binding(self.code_id, reader.id, declaration_id);
+            .add_declaration_binding(self.source_id, reader.id, declaration_id);
         self.visit_expression(start)?;
         self.visit_expression(end)?;
 
@@ -1343,7 +1354,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
         let declaration_id = self.visit_path(reader)?;
 
         self.context
-            .add_declaration_binding(self.code_id, reader.id, declaration_id);
+            .add_declaration_binding(self.source_id, reader.id, declaration_id);
 
         Ok(())
     }
@@ -1379,7 +1390,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                     .find_declaration_id(field_symbol_id, fields_scope_id)
             {
                 self.context.add_declaration_binding(
-                    self.code_id,
+                    self.source_id,
                     field_name.id,
                     *field_declaration_id,
                 );
@@ -1510,10 +1521,10 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
 
         let callee_declaration_id = *self
             .context
-            .get_declaration_binding(&(self.code_id, callee.id))?;
+            .get_declaration_binding(&(self.source_id, callee.id))?;
 
         self.context
-            .add_declaration_binding(self.code_id, reader.id, callee_declaration_id);
+            .add_declaration_binding(self.source_id, reader.id, callee_declaration_id);
 
         if let Some(arguments) = arguments {
             for argument in arguments.children() {
@@ -1539,7 +1550,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                 let type_id = self.visit_type(type_argument)?;
 
                 self.context
-                    .add_type_binding(self.code_id, type_argument.id, type_id);
+                    .add_type_binding(self.source_id, type_argument.id, type_id);
             }
         }
 
@@ -1587,7 +1598,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                 let element_type_id = self.visit_type(element_type)?;
                 let length_bytes = self
                     .source
-                    .get_code(length.code_id())
+                    .get_code(length.source_id())
                     .get_bytes(length.node.span)?;
                 let length = create_usize_from_decimal(length_bytes, length)?;
 
@@ -1632,7 +1643,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                 let declaration_id = self.visit_path(reader)?;
 
                 self.context
-                    .add_declaration_binding(self.code_id, reader.id, declaration_id);
+                    .add_declaration_binding(self.source_id, reader.id, declaration_id);
 
                 let declaration = self.context.declarations.get_declaration(declaration_id);
 
@@ -1666,7 +1677,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
 
                         let first_declaration_id = *self
                             .context
-                            .get_declaration_binding(&(self.code_id, first_segment.id))?;
+                            .get_declaration_binding(&(self.source_id, first_segment.id))?;
                         let first_declaration = self
                             .context
                             .declarations
@@ -1688,7 +1699,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                                     for argument in type_arguments.children() {
                                         let type_id = *self
                                             .context
-                                            .get_type_binding(&(self.code_id, argument.id))?;
+                                            .get_type_binding(&(self.source_id, argument.id))?;
 
                                         type_ids.push(type_id);
                                     }
@@ -1773,7 +1784,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
         };
 
         self.context.add_declaration_binding(
-            self.code_id,
+            self.source_id,
             first_segment.id,
             current_declaration_id,
         );
@@ -1791,14 +1802,14 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
             )?;
 
             self.context.add_declaration_binding(
-                self.code_id,
+                self.source_id,
                 path_segment.id,
                 current_declaration_id,
             );
         }
 
         self.context
-            .add_declaration_binding(self.code_id, path.id, current_declaration_id);
+            .add_declaration_binding(self.source_id, path.id, current_declaration_id);
 
         Ok(current_declaration_id)
     }
@@ -1816,7 +1827,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                 let type_id = self.visit_type(type_argument)?;
 
                 self.context
-                    .add_type_binding(self.code_id, type_argument.id, type_id);
+                    .add_type_binding(self.source_id, type_argument.id, type_id);
                 type_ids.push(type_id);
             }
 
@@ -1841,9 +1852,9 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
         };
 
         self.context
-            .add_declaration_binding(self.code_id, reader.id, self_declaration_id);
+            .add_declaration_binding(self.source_id, reader.id, self_declaration_id);
         self.context
-            .add_type_binding(self.code_id, reader.id, self_type_id);
+            .add_type_binding(self.source_id, reader.id, self_type_id);
 
         Ok(())
     }
@@ -1871,8 +1882,8 @@ enum OuterDeclaration {
     },
 }
 
-pub struct WorklistEntry {
-    pub module_code_id: CodeId,
+pub struct FileModule {
+    pub module_source_id: SourceId,
     pub module_declaration_id: DeclarationId,
     pub parent_scope_id: ScopeId,
     pub public: bool,
