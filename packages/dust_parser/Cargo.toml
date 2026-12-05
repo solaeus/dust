@@ -1,0 +1,15 @@
+[package]
+name = "dust_parser"
+authors.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+annotate-snippets.workspace = true
+dust_error.path = "../dust_error"
+dust_lexer.path = "../dust_lexer"
+dust_source.path = "../dust_source"
+tracing.workspace = true

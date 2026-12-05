@@ -1,0 +1,14 @@
+[package]
+name = "dust_source"
+authors.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+annotate-snippets.workspace = true
+dust_error = { path = "../dust_error" }
+serde.workspace = true
+tracing.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "dust_error"
+authors.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+annotate-snippets.workspace = true

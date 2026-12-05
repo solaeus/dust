@@ -1,6 +1,6 @@
 [workspace]
-members = ["dust-cli", "dust-compiler", "dust-vm"]
-default-members = ["dust-cli", "dust-compiler", "dust-vm"]
+members = ["packages/*"]
+default-members = ["packages/*"]
 resolver = "2"
 
 [workspace.package]
@@ -10,6 +10,12 @@ readme = "README.md"
 repository = "https://github.com/solaeus/dust"
 version = "0.5.0"
 edition = "2024"
+
+[workspace.dependencies]
+annotate-snippets = "0.12.16"
+criterion = { version = "0.7", features = ["html_reports"] }
+serde = { version = "1.0.228", features = ["derive"] }
+tracing = "0.1.44"
 
 [profile.release]
 opt-level = 3
