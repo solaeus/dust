@@ -22,7 +22,7 @@ fn create_test_table(add_constant: fn(&mut ConstantsBuilder) -> ConstantId) -> (
 }
 
 #[test]
-fn interns() {
+fn interning() {
     let mut table = ConstantsBuilder::new();
 
     let first_id = table.add_character('a');
