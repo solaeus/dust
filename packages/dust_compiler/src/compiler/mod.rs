@@ -10,8 +10,9 @@ mod value_creation;
 pub(crate) mod tests;
 
 use dust_lexer::Lexer;
-use dust_parser::{Parser, syntax::Syntax};
+use dust_parser::Parser;
 use dust_source::{SourceId, Sources};
+use dust_syntax::{Syntax, components::FunctionItem, node::SyntaxKind};
 
 use crate::{
     compiler::{

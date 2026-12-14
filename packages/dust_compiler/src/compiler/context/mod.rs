@@ -6,6 +6,8 @@ pub mod types;
 
 use std::{collections::HashMap, fmt::Debug};
 
+use dust_source::{Position, SourceId};
+use dust_syntax::{SyntaxId, reader::SyntaxReader};
 use rustc_hash::FxBuildHasher;
 use smallvec::{SmallVec, smallvec};
 
@@ -26,8 +28,6 @@ use crate::{
     constants::value::ConstantValue,
     dust_type::{DustEnumType, DustFunctionType, DustStructType, DustStructTypeFields, DustType},
     instruction::OperandType,
-    sources::{Position, SourceId},
-    syntax::{SyntaxId, reader::SyntaxReader},
 };
 
 pub struct Context {

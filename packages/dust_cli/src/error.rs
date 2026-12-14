@@ -1,6 +1,7 @@
 use std::fmt::{self, Display, Formatter};
 
-use dust_compiler::{error::Error as DustError, sources::SourceError};
+use dust_compiler::error::Error as DustError;
+use dust_source::SourceError;
 use dust_vm::error::VmError;
 
 pub enum Error<'src> {

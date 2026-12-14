@@ -3,10 +3,8 @@
 use std::{fmt::Write, hint::black_box};
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use dust_compiler::{
-    compiler::Compiler,
-    sources::{Source, Sources},
-};
+use dust_compiler::compiler::Compiler;
+use dust_source::{Source, Sources};
 
 const SIEVE_COUNTS: [usize; 3] = [10, 100, 1000];
 

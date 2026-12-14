@@ -1,5 +1,8 @@
 use std::collections::HashMap;
 
+use dust_source::Position;
+use dust_source::SourceId;
+use dust_syntax::SyntaxId;
 use rustc_hash::FxBuildHasher;
 use smallvec::SmallVec;
 
@@ -10,8 +13,6 @@ use crate::{
     },
     instruction::NativeFunction,
     optimize_inline_capacity,
-    sources::{Position, SourceId},
-    syntax::SyntaxId,
 };
 
 #[derive(Debug)]

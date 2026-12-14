@@ -1,10 +1,11 @@
 #![allow(clippy::disallowed_methods)]
 
+use dust_source::Span;
+
 use crate::{
     Lexer,
     token::{Token, TokenKind},
 };
-use dust_source::Span;
 
 #[test]
 fn single_identifier() {

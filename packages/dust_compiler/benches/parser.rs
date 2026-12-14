@@ -1,9 +1,11 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use dust_compiler::{lexer::Lexer, parser::Parser, sources::SourceId};
+use dust_lexer::Lexer;
+use dust_parser::{Parser, error::ParseError};
+use dust_source::SourceId;
 
-const SOURCE: &[u8] = include_bytes!("../../examples/eratosthenes_sieve.ds");
+const SOURCE: &[u8] = include_bytes!("../../../examples/eratosthenes_sieve.ds");
 
 const BENCHES: [(&str, usize); 3] = [
     ("tiny source", 1),
@@ -12,7 +14,7 @@ const BENCHES: [(&str, usize); 3] = [
 ];
 
 fn parse_bench(source: &[u8]) {
-    let mut errors = Vec::new();
+    let mut errors = Vec::<ParseError>::new();
     let _syntax_tree = Parser::new(SourceId::MAIN, Lexer::unvalidated(source), &mut errors).parse();
 
     assert!(errors.is_empty(), "{errors:#?}");

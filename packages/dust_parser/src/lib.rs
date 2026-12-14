@@ -1,9 +1,5 @@
 pub mod error;
 mod parse_rule;
-pub mod syntax;
-
-#[cfg(test)]
-mod tests;
 
 use std::mem::replace;
 
@@ -12,20 +8,20 @@ use dust_lexer::{
     token::{Token, TokenKind},
 };
 use dust_source::{Position, SourceId, Span};
+use dust_syntax::{
+    SyntaxId,
+    node::{
+        SyntaxChildren, SyntaxChildrenKind, SyntaxFlags,
+        SyntaxKind::{self, ReferenceExpression},
+        SyntaxNode,
+    },
+    tree::{SyntaxTree, SyntaxTreeBuilder},
+};
 use tracing::{debug, trace};
 
 use crate::{
     error::ParseError,
     parse_rule::{Associativity, ParseRule, Precedence},
-    syntax::{
-        SyntaxId,
-        node::{
-            SyntaxChildren, SyntaxChildrenKind, SyntaxFlags,
-            SyntaxKind::{self, ReferenceExpression},
-            SyntaxNode,
-        },
-        tree::{SyntaxTree, SyntaxTreeBuilder},
-    },
 };
 
 pub fn parse(source_code: &str) -> (SyntaxTree, Vec<ParseError>) {
@@ -37,7 +33,7 @@ pub fn parse(source_code: &str) -> (SyntaxTree, Vec<ParseError>) {
     (syntax_tree, errors)
 }
 
-pub struct Parser<'a> {
+pub struct Parser<'a, E = ParseError> {
     lexer: Lexer<'a>,
 
     current_token: Token,
@@ -46,11 +42,14 @@ pub struct Parser<'a> {
     tree: SyntaxTreeBuilder,
     child_buffer: Vec<SyntaxId>,
 
-    errors: &'a mut Vec<ParseError>,
+    errors: &'a mut Vec<E>,
 }
 
-impl<'a> Parser<'a> {
-    pub fn new(source_id: SourceId, lexer: Lexer<'a>, errors: &'a mut Vec<ParseError>) -> Self {
+impl<'a, E> Parser<'a, E>
+where
+    E: From<ParseError> + 'a,
+{
+    pub fn new(source_id: SourceId, lexer: Lexer<'a>, errors: &'a mut Vec<E>) -> Self {
         Self {
             lexer,
             current_token: Token {
@@ -78,7 +77,7 @@ impl<'a> Parser<'a> {
             Ok(root_node) => {
                 self.tree.replace_node(SyntaxId::ROOT, root_node);
             }
-            Err(error) => self.errors.push(error),
+            Err(error) => self.errors.push(E::from(error)),
         }
 
         self.tree.build()
@@ -183,7 +182,7 @@ impl<'a> Parser<'a> {
             self.current_token.kind, self.current_token.span
         );
 
-        self.errors.push(error);
+        self.errors.push(E::from(error));
         self.child_buffer.truncate(children_start);
         self.advance();
 
@@ -1600,7 +1599,7 @@ impl<'a> Parser<'a> {
                 });
             }
         };
-        let operator_precedence = ParseRule::from(self.current_token.kind).precedence;
+        let operator_precedence = ParseRule::<E>::from(self.current_token.kind).precedence;
 
         self.advance();
 
@@ -1613,7 +1612,7 @@ impl<'a> Parser<'a> {
 
     fn parse_prefix_reference_operator(&mut self) -> Result<SyntaxNode, ParseError> {
         let start = self.current_token.span.start();
-        let operator_precedence = ParseRule::from(self.current_token.kind).precedence;
+        let operator_precedence = ParseRule::<E>::from(self.current_token.kind).precedence;
 
         self.advance();
 
@@ -1684,7 +1683,7 @@ impl<'a> Parser<'a> {
 
         let left_id = self.tree.add_node(left);
 
-        let parse_rule = ParseRule::from(operator);
+        let parse_rule = ParseRule::<E>::from(operator);
         let operator_precedence = parse_rule.precedence;
         let right_precedence = match parse_rule.associativity {
             Associativity::Left => operator_precedence.increment(),

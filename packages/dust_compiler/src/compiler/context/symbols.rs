@@ -3,14 +3,12 @@ use std::{
     hash::{Hash, Hasher},
 };
 
+use dust_source::{Position, Span};
 use indexmap::IndexMap;
 use rustc_hash::{FxBuildHasher, FxHasher};
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    compiler::error::CompileError,
-    sources::{Position, Span},
-};
+use crate::compiler::error::CompileError;
 
 #[derive(Debug)]
 pub struct Symbols {
@@ -79,12 +77,12 @@ impl Symbols {
     }
 
     pub fn add_impl_symbol(&mut self, type_name: &str, position: Position) -> SymbolId {
-        let start = self.pool.len();
-        let id = SymbolId(start as u32);
+        let start = self.pool.len() as u32;
+        let id = SymbolId(start);
         let hash = {
             let mut hasher = FxHasher::default();
 
-            self.pool[start..].hash(&mut hasher);
+            self.pool[start as usize..].hash(&mut hasher);
             hasher.finish()
         };
 
@@ -95,7 +93,7 @@ impl Symbols {
             position.span
         );
 
-        let end = self.pool.len();
+        let end = self.pool.len() as u32;
 
         self.spans.insert(hash, Span::new(start, end));
 
@@ -103,18 +101,18 @@ impl Symbols {
     }
 
     pub fn add_core_impl_symbol(&mut self, type_name: &str) -> SymbolId {
-        let start = self.pool.len();
-        let id = SymbolId(start as u32);
+        let start = self.pool.len() as u32;
+        let id = SymbolId(start);
         let hash = {
             let mut hasher = FxHasher::default();
 
-            self.pool[start..].hash(&mut hasher);
+            self.pool[start as usize..].hash(&mut hasher);
             hasher.finish()
         };
 
         let _ = write!(&mut self.pool, "{type_name}@core",);
 
-        let end = self.pool.len();
+        let end = self.pool.len() as u32;
 
         self.spans.insert(hash, Span::new(start, end));
 

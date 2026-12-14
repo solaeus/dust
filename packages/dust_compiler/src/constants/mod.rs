@@ -10,10 +10,11 @@ use std::{
 };
 
 use annotate_snippets::Group;
+use dust_error::DustError;
 use rustc_hash::{FxBuildHasher, FxHasher};
 use serde::{Deserialize, Serialize};
 
-use crate::{error::DustError, instruction::OperandType};
+use crate::instruction::OperandType;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Constants {

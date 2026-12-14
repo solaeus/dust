@@ -1,13 +1,14 @@
 use std::fmt::{self, Display, Formatter};
 
+use dust_syntax::{
+    components::{ComparisonExpression, LogicExpression, MathExpression},
+    node::SyntaxKind,
+    reader::SyntaxReader,
+};
+
 use crate::{
     compiler::{context::types::TypeId, error::CompileError, prototypes::PrototypeId},
     instruction::OperandType,
-    syntax::{
-        components::{ComparisonExpression, LogicExpression, MathExpression},
-        node::SyntaxKind,
-        reader::SyntaxReader,
-    },
 };
 
 #[derive(Clone, Copy, Debug)]

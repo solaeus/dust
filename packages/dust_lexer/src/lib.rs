@@ -3,11 +3,12 @@ pub mod token;
 #[cfg(test)]
 mod tests;
 
-use dust_source::Span;
 use std::hint::cold_path;
 
-use crate::token::{Token, TokenKind};
+use dust_source::Span;
 use unicode_ident::{is_xid_continue, is_xid_start};
+
+use crate::token::{Token, TokenKind};
 
 #[derive(Debug)]
 pub struct Lexer<'src> {

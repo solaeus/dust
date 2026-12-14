@@ -1,12 +1,8 @@
 use std::{fmt::Write, hint::black_box, sync::Arc};
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use dust_compiler::{
-    compiler::Compiler,
-    dust_value::DustValue,
-    program::Program,
-    sources::{Source, Sources},
-};
+use dust_compiler::{compiler::Compiler, dust_value::DustValue, program::Program};
+use dust_source::{Source, Sources};
 use dust_vm::{Vm, VmConfig};
 
 const SIEVE_COUNT: usize = 500;

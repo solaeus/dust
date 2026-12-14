@@ -1,12 +1,12 @@
 //! Top-level error for the Dust language API that can create detailed reports with source code
 //! annotations.
-use std::{
-    fmt::{self, Debug, Display, Formatter},
-    string::ParseError,
-};
+use std::fmt::{self, Debug, Display, Formatter};
 
 use annotate_snippets::{Group, Renderer};
-use dust_source::SourceError;
+use dust_error::DustError;
+use dust_parser::error::ParseError;
+use dust_source::{SourceError, Sources};
+use dust_syntax::{Syntax, error::SyntaxError};
 
 use crate::{
     compiler::{context::Context, error::CompileError},

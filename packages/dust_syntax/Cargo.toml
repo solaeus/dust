@@ -1,0 +1,16 @@
+[package]
+name = "dust_syntax"
+authors.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+annotate-snippets.workspace = true
+dust_source.path = "../dust_source"
+dust_error.path = "../dust_error"
+
+[dev-dependencies]
+dust_parser.path = "../dust_parser"

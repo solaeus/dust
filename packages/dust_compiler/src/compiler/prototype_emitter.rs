@@ -1,5 +1,19 @@
 use std::{collections::HashMap, mem::take, range::Range};
 
+use dust_source::{SourceId, Sources};
+use dust_syntax::{
+    Syntax,
+    components::{
+        ArrayExpression, ArrayRepeatExpression, AssignmentExpression, BlockExpression,
+        CallExpression, ComparisonExpression, ConstItem, ExpressionStatement,
+        FieldAccessExpression, GroupedExpression, IfExpression, IndexExpression, LetStatement,
+        LogicExpression, MathExpression, MethodCallExpression, NegationExpression, NotExpression,
+        RangeExpression, ReferenceExpression, StructExpression, StructExpressionStructFields,
+        ValueParameter, ValueParameters, WhileExpression,
+    },
+    node::{SyntaxFlags, SyntaxKind},
+    reader::SyntaxReader,
+};
 use rustc_hash::FxBuildHasher;
 use smallvec::{SmallVec, smallvec};
 use tracing::{error, trace};
@@ -30,20 +44,6 @@ use crate::{
     },
     optimize_inline_capacity,
     prototype::Prototype,
-    sources::{SourceId, Sources},
-    syntax::{
-        Syntax,
-        components::{
-            ArrayExpression, ArrayRepeatExpression, AssignmentExpression, BlockExpression,
-            CallExpression, ComparisonExpression, ConstItem, ExpressionStatement,
-            FieldAccessExpression, GroupedExpression, IfExpression, IndexExpression, LetStatement,
-            LogicExpression, MathExpression, MethodCallExpression, NegationExpression,
-            NotExpression, RangeExpression, ReferenceExpression, StructExpression,
-            StructExpressionStructFields, ValueParameter, ValueParameters, WhileExpression,
-        },
-        node::{SyntaxFlags, SyntaxKind},
-        reader::SyntaxReader,
-    },
 };
 
 #[derive(Debug)]

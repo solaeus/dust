@@ -900,12 +900,12 @@ pub enum InferredTypeConstraint {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     use std::{
         collections::hash_map::DefaultHasher,
         hash::{Hash, Hasher},
     };
+
+    use super::*;
 
     fn algebraic(decl: u32, start: u32, end: u32) -> Type {
         Type::Algebraic {

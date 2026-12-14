@@ -1,9 +1,10 @@
 use dust_lexer::token::TokenKind;
+use dust_syntax::node::SyntaxNode;
 
-use crate::{Parser, error::ParseError, syntax::node::SyntaxNode};
+use crate::{Parser, error::ParseError};
 
-pub type PrefixParser<'a> = fn(&mut Parser<'a>) -> Result<SyntaxNode, ParseError>;
-pub type InfixParser<'a> = fn(&mut Parser<'a>, SyntaxNode) -> Result<SyntaxNode, ParseError>;
+pub type PrefixParser<'a, E> = fn(&mut Parser<'a, E>) -> Result<SyntaxNode, ParseError>;
+pub type InfixParser<'a, E> = fn(&mut Parser<'a, E>, SyntaxNode) -> Result<SyntaxNode, ParseError>;
 
 /// Pratt parsing rule for a single token.
 ///
@@ -11,14 +12,17 @@ pub type InfixParser<'a> = fn(&mut Parser<'a>, SyntaxNode) -> Result<SyntaxNode,
 /// it. The [`Precedence`][] determines the order of operations when parsing infix operators and the
 /// [`Associativity`][] determines how operators of the same precedence are grouped.
 #[derive(Debug)]
-pub struct ParseRule<'a> {
-    pub prefix: PrefixParser<'a>,
-    pub infix: Option<InfixParser<'a>>,
+pub struct ParseRule<'a, E> {
+    pub prefix: PrefixParser<'a, E>,
+    pub infix: Option<InfixParser<'a, E>>,
     pub precedence: Precedence,
     pub associativity: Associativity,
 }
 
-impl From<TokenKind> for ParseRule<'_> {
+impl<'a, E> From<TokenKind> for ParseRule<'a, E>
+where
+    E: From<ParseError> + 'a,
+{
     fn from(token: TokenKind) -> Self {
         match token {
             TokenKind::Ampersand => ParseRule {

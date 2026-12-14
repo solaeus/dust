@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 use annotate_snippets::{AnnotationKind, Group, Level, Snippet};
-use dust_parser::syntax::{SyntaxId, error::SyntaxError, node::SyntaxKind};
-use dust_source::{Position, SourceError, SourceId, Span};
+use dust_error::DustError;
+use dust_source::{Position, SourceError, SourceId, Sources, Span};
+use dust_syntax::{Syntax, SyntaxId, error::SyntaxError, node::SyntaxKind};
 
 use crate::{
     compiler::{

@@ -5,9 +5,8 @@ use std::{
     path::Path,
 };
 
+use dust_source::{Source, SourceError, Sources};
 use serde::{Deserialize, Serialize};
-
-use crate::sources::{Source, SourceError, Sources};
 
 pub const PROJECT_CONFIG_PATH: &str = "dust.toml";
 pub const DEFAULT_PROGRAM_PATH: &str = "src/main.ds";

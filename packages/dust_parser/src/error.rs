@@ -2,8 +2,7 @@ use annotate_snippets::{AnnotationKind, Group, Level, Snippet};
 use dust_error::DustError;
 use dust_lexer::token::TokenKind;
 use dust_source::{Position, SourceError, Sources};
-
-use crate::syntax::node::SyntaxKind;
+use dust_syntax::node::SyntaxKind;
 
 #[derive(Debug)]
 pub enum ParseError {

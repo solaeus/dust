@@ -1,8 +1,8 @@
 //! Top-level error for the Dust language API that can create detailed reports with source code
 //! annotations.
-use annotate_snippets::{Group, Level};
-
 use std::fmt::Debug;
+
+use annotate_snippets::{Group, Level};
 
 pub trait DustError<'a>: Sized + Debug {
     type Info;

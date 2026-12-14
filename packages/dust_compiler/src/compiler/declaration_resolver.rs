@@ -1,5 +1,22 @@
 use std::{mem::replace, path::Path};
 
+use dust_source::{Position, Source, SourceId, Sources};
+use dust_syntax::{
+    components::{
+        ArrayExpression, ArrayRepeatExpression, ArrayType, AssignmentExpression, BlockExpression,
+        CallExpression, ComparisonExpression, ConstItem, EnumItem, EnumItemTupleVariant,
+        EnumNamedFieldsVariant, EnumUnitVariant, ExpressionStatement, FieldAccessExpression,
+        FunctionItem, FunctionType, GroupedExpression, IfExpression, ImplItem, IndexExpression,
+        LetStatement, LogicExpression, MathExpression, MethodCallExpression, ModItem, NamedFields,
+        NegationExpression, NotExpression, PathSegment, RangeExpression, ReferenceExpression,
+        ReferenceType, Root, StructExpression, StructExpressionStructFields, StructItem,
+        SyntaxComponent, TraitItem, TupleFields, TupleType, TypeItem, TypeParameter, UseItem,
+        ValueParameter, ValueParameters, WhileExpression,
+    },
+    node::{SyntaxFlags, SyntaxKind},
+    reader::SyntaxReader,
+};
+
 use crate::{
     compiler::{
         context::{
@@ -12,23 +29,6 @@ use crate::{
         value_creation::create_usize_from_decimal,
     },
     error::ErrorKind,
-    sources::{Position, Source, SourceId, Sources},
-    syntax::{
-        components::{
-            ArrayExpression, ArrayRepeatExpression, ArrayType, AssignmentExpression,
-            BlockExpression, CallExpression, ComparisonExpression, ConstItem, EnumItem,
-            EnumItemTupleVariant, EnumNamedFieldsVariant, EnumUnitVariant, ExpressionStatement,
-            FieldAccessExpression, FunctionItem, FunctionType, GroupedExpression, IfExpression,
-            ImplItem, IndexExpression, LetStatement, LogicExpression, MathExpression,
-            MethodCallExpression, ModItem, NamedFields, NegationExpression, NotExpression,
-            PathSegment, RangeExpression, ReferenceExpression, ReferenceType, Root,
-            StructExpression, StructExpressionStructFields, StructItem, SyntaxComponent, TraitItem,
-            TupleFields, TupleType, TypeItem, TypeParameter, UseItem, ValueParameter,
-            ValueParameters, WhileExpression,
-        },
-        node::{SyntaxFlags, SyntaxKind},
-        reader::SyntaxReader,
-    },
 };
 
 pub struct DeclarationResolver<'a, 'src> {

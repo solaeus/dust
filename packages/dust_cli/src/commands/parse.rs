@@ -1,20 +1,13 @@
 use std::io::{Write, stderr, stdout};
 
-use dust_compiler::{
-    error::{Error as DustError, ErrorContext},
-    lexer::Lexer,
-    parser::Parser,
-};
-use ron::ser::{PrettyConfig, to_string_pretty};
+use dust_compiler::error::{Error as DustError, ErrorContext};
+use dust_lexer::Lexer;
+use dust_parser::Parser;
 
 use crate::{build_source, cli::ParseCommand, error::Error};
 
 pub fn parse<'src>(command: ParseCommand) -> Result<(), Error<'src>> {
-    let ParseCommand {
-        global: _,
-        input,
-        ron,
-    } = command;
+    let ParseCommand { global: _, input } = command;
 
     let source = build_source(input)?;
 
@@ -39,16 +32,8 @@ pub fn parse<'src>(command: ParseCommand) -> Result<(), Error<'src>> {
         stderr().write_all(error_string.as_bytes())?;
     }
 
-    if ron {
-        let config = PrettyConfig::new().compact_arrays(false).struct_names(true);
-
-        for tree in syntax_trees {
-            stdout().write_all(to_string_pretty(&tree, config.clone())?.as_bytes())?;
-        }
-    } else {
-        for tree in syntax_trees {
-            stdout().write_all(tree.to_string().as_bytes())?;
-        }
+    for tree in syntax_trees {
+        stdout().write_all(tree.to_string().as_bytes())?;
     }
 
     Ok(())

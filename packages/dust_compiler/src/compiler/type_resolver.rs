@@ -1,3 +1,16 @@
+use dust_source::{SourceId, Sources};
+use dust_syntax::{
+    components::{
+        ArrayExpression, ArrayRepeatExpression, AssignmentExpression, BlockExpression,
+        CallExpression, ComparisonExpression, ConstItem, ExpressionStatement,
+        FieldAccessExpression, GroupedExpression, IfExpression, ImplItem, IndexExpression,
+        LetStatement, LogicExpression, MathExpression, MethodCallExpression, NegationExpression,
+        NotExpression, PathExpression, PathSegment, RangeExpression, ReferenceExpression,
+        StructExpression, StructExpressionStructFields, TraitItem, WhileExpression,
+    },
+    node::SyntaxKind,
+    reader::SyntaxReader,
+};
 use smallvec::SmallVec;
 
 use crate::{
@@ -11,20 +24,6 @@ use crate::{
         value_creation::create_usize_from_decimal,
     },
     error::ErrorKind,
-    sources::{SourceId, Sources},
-    syntax::{
-        components::{
-            ArrayExpression, ArrayRepeatExpression, AssignmentExpression, BlockExpression,
-            CallExpression, ComparisonExpression, ConstItem, ExpressionStatement,
-            FieldAccessExpression, GroupedExpression, IfExpression, ImplItem, IndexExpression,
-            LetStatement, LogicExpression, MathExpression, MethodCallExpression,
-            NegationExpression, NotExpression, PathExpression, PathSegment, RangeExpression,
-            ReferenceExpression, StructExpression, StructExpressionStructFields, TraitItem,
-            WhileExpression,
-        },
-        node::SyntaxKind,
-        reader::SyntaxReader,
-    },
 };
 
 #[derive(Debug)]

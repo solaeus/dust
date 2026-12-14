@@ -24,6 +24,8 @@ mod set;
 mod subtract;
 mod test;
 
+use std::fmt::{self, Debug, Display, Formatter};
+
 pub use add::Add;
 pub use call::Call;
 pub use call_native::CallNative;
@@ -44,12 +46,10 @@ pub use operand_type::{OperandType, RegisterWidth};
 pub use operation::Operation;
 pub use reference::Reference;
 pub use r#return::Return;
+use serde::{Deserialize, Serialize};
 pub use set::Set;
 pub use subtract::Subtract;
 pub use test::Test;
-
-use serde::{Deserialize, Serialize};
-use std::fmt::{self, Debug, Display, Formatter};
 
 /// An instruction for the Dust virtual machine.
 ///

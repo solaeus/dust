@@ -108,12 +108,6 @@ pub struct ParseCommand {
 
     #[command(flatten)]
     pub input: InputOptions,
-
-    /// Print syntax trees as pretty-printed Rusty Object Notation (.ron)
-    ///
-    /// Without this flag, syntax trees are rendered in an indented tree format.
-    #[arg(long)]
-    pub ron: bool,
 }
 
 impl ParseCommand {

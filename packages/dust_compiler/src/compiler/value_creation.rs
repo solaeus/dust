@@ -1,4 +1,6 @@
-use crate::{compiler::error::CompileError, syntax::reader::SyntaxReader};
+use dust_syntax::reader::SyntaxReader;
+
+use crate::compiler::error::CompileError;
 
 macro_rules! create_integer_from_decimal_bytes {
     ($bytes:expr, $type:ty, $reader:expr) => {{

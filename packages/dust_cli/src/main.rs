@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::Parser as CliParser;
-use dust_compiler::sources::{Source, Sources};
+use dust_source::{Source, Sources};
 use tracing::{Event, Level, Subscriber, info, level_filters::LevelFilter};
 use tracing_subscriber::{
     fmt::{FmtContext, FormatEvent, FormatFields, format::Writer},
