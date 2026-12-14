@@ -137,7 +137,7 @@ impl Default for Declarations {
 pub struct DeclarationId(#[cfg(test)] pub(crate) u32, #[cfg(not(test))] u32);
 
 impl DeclarationId {
-    pub type SmallVec = SmallVec<[Self; optimize_inline_capacity::<Self, 4>()]>;
+    pub type SmallVec = SmallVec<[Self; optimize_inline_capacity!(Self, 4)]>;
 
     pub const OPTION: Self = Self(0);
     pub const RESULT: Self = Self(1);

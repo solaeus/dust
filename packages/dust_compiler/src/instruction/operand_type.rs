@@ -11,7 +11,7 @@ use crate::optimize_inline_capacity;
 pub struct OperandType(pub(super) u8);
 
 impl OperandType {
-    pub type SmallVec = SmallVec<[Self; optimize_inline_capacity::<Self, 0>()]>;
+    pub type SmallVec = SmallVec<[Self; optimize_inline_capacity!(Self, 0)]>;
 
     pub const BOOLEAN: Self = Self(0);
     pub const I_8: Self = Self(2);

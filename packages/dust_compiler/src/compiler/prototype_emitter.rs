@@ -3489,7 +3489,7 @@ pub struct RegisterRange {
 }
 
 impl RegisterRange {
-    type SmallVec = SmallVec<[Self; optimize_inline_capacity::<Self, 4>()]>;
+    type SmallVec = SmallVec<[Self; optimize_inline_capacity!(Self, 4)]>;
 
     fn end(&self) -> u16 {
         self.index + self.operand_type.register_width().as_u16()
