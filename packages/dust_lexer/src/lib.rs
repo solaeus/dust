@@ -8,7 +8,7 @@ use std::hint::cold_path;
 use dust_source::Span;
 use unicode_ident::{is_xid_continue, is_xid_start};
 
-use crate::token::{Token, TokenKind};
+use crate::token::Token;
 
 #[derive(Debug)]
 pub struct Lexer<'src> {
@@ -16,7 +16,7 @@ pub struct Lexer<'src> {
 
     index: usize,
     token_start: Option<usize>,
-    previous_token_kind: TokenKind,
+    previous_token: Token,
 
     identifier_started_non_ascii: bool,
     identifier_valid: bool,
@@ -33,7 +33,7 @@ impl<'src> Lexer<'src> {
             source,
             index: 0,
             token_start: None,
-            previous_token_kind: TokenKind::Unknown,
+            previous_token: Token::Unknown,
             identifier_started_non_ascii: false,
             identifier_valid: false,
             unknown: false,
@@ -48,7 +48,7 @@ impl<'src> Lexer<'src> {
             source: source.as_bytes(),
             index: 0,
             token_start: None,
-            previous_token_kind: TokenKind::Unknown,
+            previous_token: Token::Unknown,
             identifier_started_non_ascii: false,
             identifier_valid: false,
             unknown: false,
@@ -78,90 +78,86 @@ impl<'src> Lexer<'src> {
     #[inline(always)]
     fn previous_was_expression(&self) -> bool {
         matches!(
-            self.previous_token_kind,
-            TokenKind::Identifier
-                | TokenKind::FloatLiteral
-                | TokenKind::IntegerLiteral
-                | TokenKind::HexIntegerLiteral
-                | TokenKind::True
-                | TokenKind::False
-                | TokenKind::RightCurlyBrace
-                | TokenKind::RightSquareBracket
-                | TokenKind::RightParenthesis
+            self.previous_token,
+            Token::Identifier
+                | Token::FloatLiteral
+                | Token::IntegerLiteral
+                | Token::HexIntegerLiteral
+                | Token::True
+                | Token::False
+                | Token::RightCurlyBrace
+                | Token::RightSquareBracket
+                | Token::RightParenthesis
         )
     }
 
     #[inline(always)]
-    fn scan_operator_or_punctuation(&mut self) -> Option<Token> {
+    fn scan_operator_or_punctuation(&mut self) -> Option<(Token, Span)> {
         let start = self.index;
-
         let current = self.source.get(self.index)?;
         let next = self.next_byte();
-
-        let (kind, width) = match (current, next) {
-            (b'&', Some(b'&')) => (TokenKind::DoubleAmpersand, 2),
-            (b'&', _) => (TokenKind::Ampersand, 1),
-            (b'*', Some(b'=')) => (TokenKind::AsteriskEqual, 2),
-            (b'*', _) => (TokenKind::Asterisk, 1),
-            (b'!', Some(b'=')) => (TokenKind::BangEqual, 2),
-            (b'!', _) => (TokenKind::Bang, 1),
-            (b'^', Some(b'=')) => (TokenKind::CaretEqual, 2),
-            (b'^', _) => (TokenKind::Caret, 1),
-            (b':', Some(b':')) => (TokenKind::DoubleColon, 2),
-            (b':', _) => (TokenKind::Colon, 1),
-            (b',', _) => (TokenKind::Comma, 1),
+        let (token, width) = match (current, next) {
+            (b'&', Some(b'&')) => (Token::DoubleAmpersand, 2),
+            (b'&', _) => (Token::Ampersand, 1),
+            (b'*', Some(b'=')) => (Token::AsteriskEqual, 2),
+            (b'*', _) => (Token::Asterisk, 1),
+            (b'!', Some(b'=')) => (Token::BangEqual, 2),
+            (b'!', _) => (Token::Bang, 1),
+            (b'^', Some(b'=')) => (Token::CaretEqual, 2),
+            (b'^', _) => (Token::Caret, 1),
+            (b':', Some(b':')) => (Token::DoubleColon, 2),
+            (b':', _) => (Token::Colon, 1),
+            (b',', _) => (Token::Comma, 1),
             (b'.', Some(b'.')) => {
                 if self.source.get(self.index + 2) == Some(&b'=') {
-                    (TokenKind::DoubleDotEqual, 3)
+                    (Token::DoubleDotEqual, 3)
                 } else {
-                    (TokenKind::DoubleDot, 2)
+                    (Token::DoubleDot, 2)
                 }
             }
-            (b'.', _) => (TokenKind::Dot, 1),
-            (b'|', Some(b'|')) => (TokenKind::DoublePipe, 2),
-            (b'=', Some(b'=')) => (TokenKind::DoubleEqual, 2),
-            (b'=', _) => (TokenKind::Equal, 1),
-            (b'<', Some(b'=')) => (TokenKind::LessEqual, 2),
-            (b'<', _) => (TokenKind::Less, 1),
-            (b'>', Some(b'=')) => (TokenKind::GreaterEqual, 2),
-            (b'>', _) => (TokenKind::Greater, 1),
-            (b'{', _) => (TokenKind::LeftCurlyBrace, 1),
-            (b'[', _) => (TokenKind::LeftSquareBracket, 1),
-            (b'(', _) => (TokenKind::LeftParenthesis, 1),
-            (b'-', Some(b'=')) => (TokenKind::MinusEqual, 2),
-            (b'-', Some(b'>')) => (TokenKind::ArrowThin, 2),
-            (b'-', _) => (TokenKind::Minus, 1),
-            (b'%', Some(b'=')) => (TokenKind::PercentEqual, 2),
-            (b'%', _) => (TokenKind::Percent, 1),
-            (b'+', Some(b'=')) => (TokenKind::PlusEqual, 2),
-            (b'+', _) => (TokenKind::Plus, 1),
-            (b'}', _) => (TokenKind::RightCurlyBrace, 1),
-            (b']', _) => (TokenKind::RightSquareBracket, 1),
-            (b')', _) => (TokenKind::RightParenthesis, 1),
-            (b';', _) => (TokenKind::Semicolon, 1),
-            (b'/', Some(b'=')) => (TokenKind::SlashEqual, 2),
-            (b'/', _) => (TokenKind::Slash, 1),
-            _ => (TokenKind::Unknown, 1),
+            (b'.', _) => (Token::Dot, 1),
+            (b'|', Some(b'|')) => (Token::DoublePipe, 2),
+            (b'=', Some(b'=')) => (Token::DoubleEqual, 2),
+            (b'=', _) => (Token::Equal, 1),
+            (b'<', Some(b'=')) => (Token::LessEqual, 2),
+            (b'<', _) => (Token::Less, 1),
+            (b'>', Some(b'=')) => (Token::GreaterEqual, 2),
+            (b'>', _) => (Token::Greater, 1),
+            (b'{', _) => (Token::LeftCurlyBrace, 1),
+            (b'[', _) => (Token::LeftSquareBracket, 1),
+            (b'(', _) => (Token::LeftParenthesis, 1),
+            (b'-', Some(b'=')) => (Token::MinusEqual, 2),
+            (b'-', Some(b'>')) => (Token::ArrowThin, 2),
+            (b'-', _) => (Token::Minus, 1),
+            (b'%', Some(b'=')) => (Token::PercentEqual, 2),
+            (b'%', _) => (Token::Percent, 1),
+            (b'+', Some(b'=')) => (Token::PlusEqual, 2),
+            (b'+', _) => (Token::Plus, 1),
+            (b'}', _) => (Token::RightCurlyBrace, 1),
+            (b']', _) => (Token::RightSquareBracket, 1),
+            (b')', _) => (Token::RightParenthesis, 1),
+            (b';', _) => (Token::Semicolon, 1),
+            (b'/', Some(b'=')) => (Token::SlashEqual, 2),
+            (b'/', _) => (Token::Slash, 1),
+            _ => (Token::Unknown, 1),
         };
 
         self.index += width;
 
-        Some(Token {
-            kind,
-            span: Span::new(start as u32, self.index as u32),
-        })
+        Some((token, Span::new(start as u32, self.index as u32)))
     }
 
     #[inline(always)]
-    fn finish_identifier(&mut self) -> Option<Token> {
-        #[inline(always)]
-        fn finish(lexer: &mut Lexer, kind: TokenKind, span: Span) -> Option<Token> {
-            lexer.token_start = None;
-            lexer.identifier_started_non_ascii = false;
-            lexer.identifier_valid = false;
-            lexer.unknown = false;
+    fn finish_identifier(&mut self) -> Option<(Token, Span)> {
+        macro_rules! finish {
+            ($lexer: expr, $token: expr, $span: expr) => {{
+                $lexer.token_start = None;
+                $lexer.identifier_started_non_ascii = false;
+                $lexer.identifier_valid = false;
+                $lexer.unknown = false;
 
-            Some(Token { kind, span })
+                Some(($token, $span))
+            }};
         }
 
         let start = self.token_start?;
@@ -169,28 +165,28 @@ impl<'src> Lexer<'src> {
         let bytes = &self.source[span.as_usize_range()];
 
         if self.unknown || bytes.is_empty() {
-            return finish(self, TokenKind::Unknown, span);
+            return finish!(self, Token::Unknown, span);
         }
 
         let class = bytes[0].class();
 
         if class.is_alphabetical() || class.is_underscore() {
             if let Some(keyword_kind) = keyword_kind(bytes) {
-                return finish(self, keyword_kind, span);
+                return finish!(self, keyword_kind, span);
             }
 
-            return finish(self, TokenKind::Identifier, span);
+            return finish!(self, Token::Identifier, span);
         }
 
         if self.identifier_started_non_ascii && self.identifier_valid {
-            return finish(self, TokenKind::Identifier, span);
+            return finish!(self, Token::Identifier, span);
         }
 
-        finish(self, TokenKind::Unknown, span)
+        finish!(self, Token::Unknown, span)
     }
 
     #[inline(always)]
-    fn handle_non_ascii(&mut self) -> Result<Option<Token>, ()> {
+    fn handle_non_ascii(&mut self) -> Result<Option<(Token, Span)>, ()> {
         match self.scan_utf8_sequence(self.index) {
             Ok(width) => {
                 let first_byte = self.source[self.index];
@@ -310,7 +306,7 @@ impl<'src> Lexer<'src> {
     }
 
     #[inline(always)]
-    fn scan_string(&mut self) -> Result<Option<Token>, ()> {
+    fn scan_string(&mut self) -> Result<Option<(Token, Span)>, ()> {
         let start = self.index;
 
         let mut escaped = false;
@@ -332,10 +328,10 @@ impl<'src> Lexer<'src> {
                     } else {
                         self.index = index;
 
-                        return Ok(Some(Token {
-                            kind: TokenKind::StringLiteral,
-                            span: Span::new(start as u32, self.index as u32),
-                        }));
+                        return Ok(Some((
+                            Token::StringLiteral,
+                            Span::new(start as u32, self.index as u32),
+                        )));
                     }
                 }
                 byte if byte.is_ascii() => {
@@ -354,14 +350,14 @@ impl<'src> Lexer<'src> {
 
         self.index = self.source.len();
 
-        Ok(Some(Token {
-            kind: TokenKind::Unknown,
-            span: Span::new(start as u32, self.index as u32),
-        }))
+        Ok(Some((
+            Token::Unknown,
+            Span::new(start as u32, self.index as u32),
+        )))
     }
 
     #[inline(always)]
-    fn scan_character(&mut self) -> Result<Option<Token>, ()> {
+    fn scan_character(&mut self) -> Result<Option<(Token, Span)>, ()> {
         let start = self.index;
 
         if self.source[start] != b'\'' {
@@ -379,10 +375,10 @@ impl<'src> Lexer<'src> {
 
                     self.index = end;
 
-                    return Ok(Some(Token {
-                        kind: TokenKind::CharacterLiteral,
-                        span: Span::new(start as u32, end as u32),
-                    }));
+                    return Ok(Some((
+                        Token::CharacterLiteral,
+                        Span::new(start as u32, end as u32),
+                    )));
                 } else if byte == b'\\' {
                     index += 2;
                 } else {
@@ -399,14 +395,14 @@ impl<'src> Lexer<'src> {
         let end = self.source.len();
         self.index = end;
 
-        Ok(Some(Token {
-            kind: TokenKind::CharacterLiteral,
-            span: Span::new(start as u32, end as u32),
-        }))
+        Ok(Some((
+            Token::CharacterLiteral,
+            Span::new(start as u32, end as u32),
+        )))
     }
 
     #[inline(always)]
-    fn scan_number(&mut self) -> Option<Token> {
+    fn scan_number(&mut self) -> Option<(Token, Span)> {
         #[inline(always)]
         fn scan_type_suffix(lexer: &mut Lexer<'_>) {
             let byte = if let Some(byte) = lexer.source.get(lexer.index) {
@@ -478,13 +474,13 @@ impl<'src> Lexer<'src> {
 
             scan_type_suffix(self);
 
-            return Some(Token {
-                kind: TokenKind::HexIntegerLiteral,
-                span: Span::new(start as u32, self.index as u32),
-            });
+            return Some((
+                Token::HexIntegerLiteral,
+                Span::new(start as u32, self.index as u32),
+            ));
         }
 
-        let mut token_kind = TokenKind::IntegerLiteral;
+        let mut token_kind = Token::IntegerLiteral;
 
         while self.index < self.source.len() {
             let byte = self.source[self.index];
@@ -498,11 +494,11 @@ impl<'src> Lexer<'src> {
                     .get(self.index + 1)
                     .is_some_and(|next| next.is_ascii_digit()) =>
                 {
-                    token_kind = TokenKind::FloatLiteral;
+                    token_kind = Token::FloatLiteral;
                     self.index += 1;
                 }
                 b'e' | b'E' => {
-                    token_kind = TokenKind::FloatLiteral;
+                    token_kind = Token::FloatLiteral;
 
                     if matches!(self.next_byte(), Some(b'+' | b'-')) {
                         self.index += 2;
@@ -532,23 +528,20 @@ impl<'src> Lexer<'src> {
 
         scan_type_suffix(self);
 
-        Some(Token {
-            kind: token_kind,
-            span: Span::new(start as u32, self.index as u32),
-        })
+        Some((token_kind, Span::new(start as u32, self.index as u32)))
     }
 }
 
 impl Iterator for Lexer<'_> {
-    type Item = Token;
+    type Item = (Token, Span);
 
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
         macro_rules! emit {
-            ($token: expr) => {{
-                self.previous_token_kind = $token.kind;
+            ($tuple: expr) => {{
+                self.previous_token = $tuple.0;
 
-                return Some($token);
+                return Some($tuple);
             }};
         }
 
@@ -700,59 +693,59 @@ impl Iterator for Lexer<'_> {
 }
 
 #[inline(always)]
-fn keyword_kind(token: &[u8]) -> Option<TokenKind> {
+fn keyword_kind(token: &[u8]) -> Option<Token> {
     match token {
-        b"as" => Some(TokenKind::As),
-        b"fn" => Some(TokenKind::Fn),
-        b"if" => Some(TokenKind::If),
-        b"i8" => Some(TokenKind::I8),
-        b"u8" => Some(TokenKind::U8),
+        b"as" => Some(Token::As),
+        b"fn" => Some(Token::Fn),
+        b"if" => Some(Token::If),
+        b"i8" => Some(Token::I8),
+        b"u8" => Some(Token::U8),
 
-        b"f32" => Some(TokenKind::F32),
-        b"f64" => Some(TokenKind::F64),
-        b"for" => Some(TokenKind::For),
-        b"i16" => Some(TokenKind::I16),
-        b"i32" => Some(TokenKind::I32),
-        b"i64" => Some(TokenKind::I64),
-        b"let" => Some(TokenKind::Let),
-        b"map" => Some(TokenKind::Map),
-        b"mod" => Some(TokenKind::Mod),
-        b"mut" => Some(TokenKind::Mut),
-        b"pub" => Some(TokenKind::Pub),
-        b"str" => Some(TokenKind::Str),
-        b"u16" => Some(TokenKind::U16),
-        b"u32" => Some(TokenKind::U32),
-        b"u64" => Some(TokenKind::U64),
-        b"use" => Some(TokenKind::Use),
+        b"f32" => Some(Token::F32),
+        b"f64" => Some(Token::F64),
+        b"for" => Some(Token::For),
+        b"i16" => Some(Token::I16),
+        b"i32" => Some(Token::I32),
+        b"i64" => Some(Token::I64),
+        b"let" => Some(Token::Let),
+        b"map" => Some(Token::Map),
+        b"mod" => Some(Token::Mod),
+        b"mut" => Some(Token::Mut),
+        b"pub" => Some(Token::Pub),
+        b"str" => Some(Token::Str),
+        b"u16" => Some(Token::U16),
+        b"u32" => Some(Token::U32),
+        b"u64" => Some(Token::U64),
+        b"use" => Some(Token::Use),
 
-        b"Self" => Some(TokenKind::SelfType),
-        b"bool" => Some(TokenKind::Bool),
-        b"cell" => Some(TokenKind::Cell),
-        b"char" => Some(TokenKind::Char),
-        b"else" => Some(TokenKind::Else),
-        b"enum" => Some(TokenKind::Enum),
-        b"impl" => Some(TokenKind::Impl),
-        b"i128" => Some(TokenKind::I128),
-        b"loop" => Some(TokenKind::Loop),
-        b"self" => Some(TokenKind::SelfValue),
-        b"true" => Some(TokenKind::True),
-        b"type" => Some(TokenKind::Type),
-        b"u128" => Some(TokenKind::U128),
+        b"Self" => Some(Token::SelfType),
+        b"bool" => Some(Token::Bool),
+        b"cell" => Some(Token::Cell),
+        b"char" => Some(Token::Char),
+        b"else" => Some(Token::Else),
+        b"enum" => Some(Token::Enum),
+        b"impl" => Some(Token::Impl),
+        b"i128" => Some(Token::I128),
+        b"loop" => Some(Token::Loop),
+        b"self" => Some(Token::SelfValue),
+        b"true" => Some(Token::True),
+        b"type" => Some(Token::Type),
+        b"u128" => Some(Token::U128),
 
-        b"async" => Some(TokenKind::Async),
-        b"break" => Some(TokenKind::Break),
-        b"const" => Some(TokenKind::Const),
-        b"false" => Some(TokenKind::False),
-        b"isize" => Some(TokenKind::ISize),
-        b"trait" => Some(TokenKind::Trait),
-        b"usize" => Some(TokenKind::USize),
-        b"where" => Some(TokenKind::Where),
-        b"while" => Some(TokenKind::While),
+        b"async" => Some(Token::Async),
+        b"break" => Some(Token::Break),
+        b"const" => Some(Token::Const),
+        b"false" => Some(Token::False),
+        b"isize" => Some(Token::ISize),
+        b"trait" => Some(Token::Trait),
+        b"usize" => Some(Token::USize),
+        b"where" => Some(Token::Where),
+        b"while" => Some(Token::While),
 
-        b"return" => Some(TokenKind::Return),
-        b"struct" => Some(TokenKind::Struct),
+        b"return" => Some(Token::Return),
+        b"struct" => Some(Token::Struct),
 
-        b"Infinity" => Some(TokenKind::Infinity),
+        b"Infinity" => Some(Token::Infinity),
 
         _ => None,
     }

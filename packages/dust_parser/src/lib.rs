@@ -3,10 +3,7 @@ mod parse_rule;
 
 use std::mem::replace;
 
-use dust_lexer::{
-    Lexer,
-    token::{Token, TokenKind},
-};
+use dust_lexer::{Lexer, token::Token};
 use dust_source::{Position, SourceId, Span};
 use dust_syntax::{
     SyntaxId,
@@ -37,7 +34,9 @@ pub struct Parser<'a, E = ParseError> {
     lexer: Lexer<'a>,
 
     current_token: Token,
+    current_span: Span,
     previous_token: Token,
+    previous_span: Span,
 
     tree: SyntaxTreeBuilder,
     child_buffer: Vec<SyntaxId>,
@@ -52,14 +51,10 @@ where
     pub fn new(source_id: SourceId, lexer: Lexer<'a>, errors: &'a mut Vec<E>) -> Self {
         Self {
             lexer,
-            current_token: Token {
-                kind: TokenKind::Unknown,
-                span: Span::empty(),
-            },
-            previous_token: Token {
-                kind: TokenKind::Unknown,
-                span: Span::empty(),
-            },
+            current_token: Token::Unknown,
+            current_span: Span::empty(),
+            previous_token: Token::Unknown,
+            previous_span: Span::empty(),
             tree: SyntaxTreeBuilder::new(source_id),
             child_buffer: Vec::with_capacity(16),
             errors,
@@ -134,20 +129,20 @@ where
     }
 
     fn current_position(&self) -> Position {
-        Position::new(self.tree.source_id, self.current_token.span)
+        Position::new(self.tree.source_id, self.current_span)
     }
 
     fn pratt(&mut self, minimum_precedence: Precedence) -> Result<SyntaxNode, ParseError> {
-        let prefix_rule = ParseRule::from(self.current_token.kind);
+        let prefix_rule = ParseRule::from(self.current_token);
         let mut node = (prefix_rule.prefix)(self)?;
-        let mut infix_rule = ParseRule::from(self.current_token.kind);
+        let mut infix_rule = ParseRule::from(self.current_token);
 
         while let Some(infix_parser) = infix_rule.infix
             && minimum_precedence <= infix_rule.precedence
-            && self.previous_token.kind != TokenKind::Semicolon
+            && self.previous_token != Token::Semicolon
         {
             node = infix_parser(self, node)?;
-            infix_rule = ParseRule::from(self.current_token.kind);
+            infix_rule = ParseRule::from(self.current_token);
         }
 
         Ok(node)
@@ -161,25 +156,21 @@ where
             self.recover(ParseError::InvalidUtf8 { position }, 0);
         }
 
-        if let Some(next_token) = self.lexer.next() {
-            trace!("Parsing {}", next_token.kind);
+        if let Some((next_token, next_span)) = self.lexer.next() {
+            trace!("Parsing {}", next_token);
 
             self.previous_token = replace(&mut self.current_token, next_token);
+            self.previous_span = replace(&mut self.current_span, next_span);
         } else {
-            self.previous_token = replace(
-                &mut self.current_token,
-                Token {
-                    kind: TokenKind::Unknown,
-                    span: Span::empty(),
-                },
-            );
+            self.previous_token = replace(&mut self.current_token, Token::Unknown);
+            self.previous_span = replace(&mut self.current_span, Span::empty());
         }
     }
 
     fn recover(&mut self, error: ParseError, children_start: usize) {
         debug!(
             "Encountered an error, on {} at {}",
-            self.current_token.kind, self.current_token.span
+            self.current_token, self.current_span
         );
 
         self.errors.push(E::from(error));
@@ -187,27 +178,27 @@ where
         self.advance();
 
         while !self.is_eof() {
-            match self.current_token.kind {
-                TokenKind::Semicolon | TokenKind::RightCurlyBrace => {
+            match self.current_token {
+                Token::Semicolon | Token::RightCurlyBrace => {
                     self.advance();
 
                     break;
                 }
-                TokenKind::Pub
-                | TokenKind::Mod
-                | TokenKind::Use
-                | TokenKind::Fn
-                | TokenKind::Struct
-                | TokenKind::Enum
-                | TokenKind::Let
-                | TokenKind::Unknown => break,
+                Token::Pub
+                | Token::Mod
+                | Token::Use
+                | Token::Fn
+                | Token::Struct
+                | Token::Enum
+                | Token::Let
+                | Token::Unknown => break,
                 _ => self.advance(),
             }
         }
 
         debug!(
             "Recovered from an error, now on {} at {}",
-            self.current_token.kind, self.current_token.span
+            self.current_token, self.current_span
         );
     }
 
@@ -215,12 +206,12 @@ where
         self.lexer.is_eof()
     }
 
-    fn allow(&mut self, allowed: TokenKind) -> bool {
+    fn allow(&mut self, allowed: Token) -> bool {
         if self.is_eof() {
             return true;
         }
 
-        let allowed = self.current_token.kind == allowed;
+        let allowed = self.current_token == allowed;
 
         if allowed {
             self.advance();
@@ -229,11 +220,11 @@ where
         allowed
     }
 
-    fn expect(&mut self, expected: TokenKind) -> Result<(), ParseError> {
-        if self.current_token.kind != expected {
+    fn expect(&mut self, expected: Token) -> Result<(), ParseError> {
+        if self.current_token != expected {
             return Err(ParseError::ExpectedToken {
                 expected,
-                found: self.current_token.kind,
+                found: self.current_token,
                 position: self.current_position(),
             });
         }
@@ -243,11 +234,11 @@ where
         Ok(())
     }
 
-    fn check(&self, expected: TokenKind) -> Result<(), ParseError> {
-        if self.current_token.kind != expected {
+    fn check(&self, expected: Token) -> Result<(), ParseError> {
+        if self.current_token != expected {
             return Err(ParseError::ExpectedToken {
                 expected,
-                found: self.current_token.kind,
+                found: self.current_token,
                 position: self.current_position(),
             });
         }
@@ -257,7 +248,7 @@ where
 
     fn parse_unexpected(&mut self) -> Result<SyntaxNode, ParseError> {
         Err(ParseError::UnexpectedToken {
-            found: self.current_token.kind,
+            found: self.current_token,
             position: self.current_position(),
         })
     }
@@ -310,7 +301,7 @@ where
         let root_node = self.create_node(
             SyntaxKind::Root,
             SyntaxFlags::default(),
-            Span::new(0, self.previous_token.span.end()),
+            Span::new(0, self.previous_span.end()),
             0,
         );
 
@@ -320,64 +311,64 @@ where
     fn parse_prefix_pub_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
         self.advance();
 
-        match self.current_token.kind {
-            TokenKind::Mod => {
+        match self.current_token {
+            Token::Mod => {
                 let mut mod_node = self.parse_prefix_mod_keyword()?;
 
                 mod_node.flags.set_flag(SyntaxFlags::PUBLIC);
 
                 Ok(mod_node)
             }
-            TokenKind::Use => {
+            Token::Use => {
                 let mut use_node = self.parse_prefix_use_keyword()?;
 
                 use_node.flags.set_flag(SyntaxFlags::PUBLIC);
 
                 Ok(use_node)
             }
-            TokenKind::Fn => {
+            Token::Fn => {
                 let mut function_node = self.parse_prefix_fn_keyword()?;
 
                 function_node.flags.set_flag(SyntaxFlags::PUBLIC);
 
                 Ok(function_node)
             }
-            TokenKind::Struct => {
+            Token::Struct => {
                 let mut struct_node = self.parse_prefix_struct_keyword()?;
 
                 struct_node.flags.set_flag(SyntaxFlags::PUBLIC);
 
                 Ok(struct_node)
             }
-            TokenKind::Enum => {
+            Token::Enum => {
                 let mut enum_node = self.parse_prefix_enum_keyword()?;
 
                 enum_node.flags.set_flag(SyntaxFlags::PUBLIC);
 
                 Ok(enum_node)
             }
-            TokenKind::Const => {
+            Token::Const => {
                 let mut const_node = self.parse_prefix_const_keyword()?;
 
                 const_node.flags.set_flag(SyntaxFlags::PUBLIC);
 
                 Ok(const_node)
             }
-            TokenKind::Trait => {
+            Token::Trait => {
                 let mut trait_node = self.parse_prefix_trait_keyword()?;
 
                 trait_node.flags.set_flag(SyntaxFlags::PUBLIC);
 
                 Ok(trait_node)
             }
-            TokenKind::Type => {
+            Token::Type => {
                 let mut type_node = self.parse_prefix_type_keyword()?;
 
                 type_node.flags.set_flag(SyntaxFlags::PUBLIC);
 
                 Ok(type_node)
             }
-            TokenKind::Impl => {
+            Token::Impl => {
                 let mut impl_node = self.parse_prefix_impl_keyword()?;
 
                 impl_node.flags.set_flag(SyntaxFlags::PUBLIC);
@@ -386,46 +377,44 @@ where
             }
             _ => Err(ParseError::ExpectedMultipleTokens {
                 expected: &[
-                    TokenKind::Mod,
-                    TokenKind::Use,
-                    TokenKind::Fn,
-                    TokenKind::Struct,
-                    TokenKind::Enum,
-                    TokenKind::Const,
-                    TokenKind::Trait,
-                    TokenKind::Type,
-                    TokenKind::Impl,
+                    Token::Mod,
+                    Token::Use,
+                    Token::Fn,
+                    Token::Struct,
+                    Token::Enum,
+                    Token::Const,
+                    Token::Trait,
+                    Token::Type,
+                    Token::Impl,
                 ],
-                found: self.current_token.kind,
+                found: self.current_token,
                 position: self.current_position(),
             }),
         }
     }
 
     fn parse_prefix_mod_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
         let module_name_node = self.expect_simple_path()?;
         let module_name_id = self.tree.add_node(module_name_node);
 
-        match self.current_token.kind {
-            TokenKind::Semicolon => {
+        match self.current_token {
+            Token::Semicolon => {
                 self.advance();
 
-                Ok(SyntaxKind::ModItem.with_single_child(
-                    Span::new(start, self.previous_token.span.end()),
-                    module_name_id,
-                ))
+                Ok(SyntaxKind::ModItem
+                    .with_single_child(Span::new(start, self.previous_span.end()), module_name_id))
             }
-            TokenKind::LeftCurlyBrace => {
+            Token::LeftCurlyBrace => {
                 self.advance();
 
-                let body_start = self.previous_token.span.start();
+                let body_start = self.previous_span.start();
                 let body_children_start = self.child_buffer.len();
 
-                while !self.allow(TokenKind::RightCurlyBrace) {
+                while !self.allow(Token::RightCurlyBrace) {
                     match self.parse_item() {
                         Ok(child) => {
                             let child_id = self.tree.add_node(child);
@@ -436,7 +425,7 @@ where
                     }
                 }
 
-                let span = Span::new(body_start, self.previous_token.span.end());
+                let span = Span::new(body_start, self.previous_span.end());
                 let module_body = self.create_node(
                     SyntaxKind::ModuleBody,
                     SyntaxFlags::default(),
@@ -446,35 +435,35 @@ where
                 let module_body_id = self.tree.add_node(module_body);
 
                 Ok(SyntaxKind::ModItem.with_binary_children(
-                    Span::new(start, self.previous_token.span.end()),
+                    Span::new(start, self.previous_span.end()),
                     module_name_id,
                     module_body_id,
                 ))
             }
             _ => Err(ParseError::ExpectedMultipleTokens {
-                expected: &[TokenKind::Semicolon, TokenKind::LeftCurlyBrace],
-                found: self.current_token.kind,
+                expected: &[Token::Semicolon, Token::LeftCurlyBrace],
+                found: self.current_token,
                 position: self.current_position(),
             }),
         }
     }
 
     fn parse_prefix_use_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
         let path_node = self.expect_path()?;
         let path_id = self.tree.add_node(path_node);
 
-        self.expect(TokenKind::Semicolon)?;
+        self.expect(Token::Semicolon)?;
 
         Ok(SyntaxKind::UseItem
-            .with_single_child(Span::new(start, self.previous_token.span.end()), path_id))
+            .with_single_child(Span::new(start, self.previous_span.end()), path_id))
     }
 
     fn parse_prefix_struct_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
@@ -500,34 +489,34 @@ where
             struct_flags.set_flag(SyntaxFlags::WHERE_CLAUSE);
         }
 
-        match self.current_token.kind {
-            TokenKind::LeftCurlyBrace => {
+        match self.current_token {
+            Token::LeftCurlyBrace => {
                 let fields_node = self.parse_named_fields_declaration()?;
                 let fields_id = self.tree.add_node(fields_node);
 
                 self.child_buffer.push(fields_id);
                 struct_flags.set_flag(SyntaxFlags::FIELDS);
             }
-            TokenKind::LeftParenthesis => {
+            Token::LeftParenthesis => {
                 let fields_node = self.parse_tuple_fields()?;
                 let fields_id = self.tree.add_node(fields_node);
 
                 self.child_buffer.push(fields_id);
                 struct_flags.set_flag(SyntaxFlags::FIELDS);
 
-                self.expect(TokenKind::Semicolon)?;
+                self.expect(Token::Semicolon)?;
             }
-            TokenKind::Semicolon => {
+            Token::Semicolon => {
                 self.advance();
             }
             _ => {
                 return Err(ParseError::ExpectedMultipleTokens {
                     expected: &[
-                        TokenKind::LeftCurlyBrace,
-                        TokenKind::LeftParenthesis,
-                        TokenKind::Semicolon,
+                        Token::LeftCurlyBrace,
+                        Token::LeftParenthesis,
+                        Token::Semicolon,
                     ],
-                    found: self.current_token.kind,
+                    found: self.current_token,
                     position: self.current_position(),
                 });
             }
@@ -536,20 +525,20 @@ where
         Ok(self.create_node(
             SyntaxKind::StructItem,
             struct_flags,
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             children_start,
         ))
     }
 
     fn parse_named_fields_declaration(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
         let children_start = self.child_buffer.len();
 
-        while !self.allow(TokenKind::RightCurlyBrace) {
-            let is_public = self.allow(TokenKind::Pub);
+        while !self.allow(Token::RightCurlyBrace) {
+            let is_public = self.allow(Token::Pub);
 
             let mut field_name_node = self.expect_simple_path()?;
             if is_public {
@@ -557,7 +546,7 @@ where
             }
             let field_name_id = self.tree.add_node(field_name_node);
 
-            self.expect(TokenKind::Colon)?;
+            self.expect(Token::Colon)?;
 
             let field_type_node = self.parse_type()?;
             let field_type_id = self.tree.add_node(field_type_node);
@@ -565,13 +554,13 @@ where
             self.child_buffer.push(field_name_id);
             self.child_buffer.push(field_type_id);
 
-            match self.current_token.kind {
-                TokenKind::Comma => self.advance(),
-                TokenKind::RightCurlyBrace => {}
+            match self.current_token {
+                Token::Comma => self.advance(),
+                Token::RightCurlyBrace => {}
                 _ => {
                     return Err(ParseError::ExpectedMultipleTokens {
-                        expected: &[TokenKind::Comma, TokenKind::RightCurlyBrace],
-                        found: self.current_token.kind,
+                        expected: &[Token::Comma, Token::RightCurlyBrace],
+                        found: self.current_token,
                         position: self.current_position(),
                     });
                 }
@@ -581,20 +570,20 @@ where
         Ok(self.create_node(
             SyntaxKind::NamedFields,
             SyntaxFlags::default(),
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             children_start,
         ))
     }
 
     fn parse_tuple_fields(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
         let children_start = self.child_buffer.len();
 
-        while !self.allow(TokenKind::RightParenthesis) {
-            let is_public = self.allow(TokenKind::Pub);
+        while !self.allow(Token::RightParenthesis) {
+            let is_public = self.allow(Token::Pub);
             let mut field_type_node = self.parse_type()?;
             if is_public {
                 field_type_node.flags.set_flag(SyntaxFlags::PUBLIC);
@@ -603,13 +592,13 @@ where
 
             self.child_buffer.push(field_type_id);
 
-            match self.current_token.kind {
-                TokenKind::Comma => self.advance(),
-                TokenKind::RightParenthesis => {}
+            match self.current_token {
+                Token::Comma => self.advance(),
+                Token::RightParenthesis => {}
                 _ => {
                     return Err(ParseError::ExpectedMultipleTokens {
-                        expected: &[TokenKind::Comma, TokenKind::RightParenthesis],
-                        found: self.current_token.kind,
+                        expected: &[Token::Comma, Token::RightParenthesis],
+                        found: self.current_token,
                         position: self.current_position(),
                     });
                 }
@@ -619,13 +608,13 @@ where
         Ok(self.create_node(
             SyntaxKind::TupleFields,
             SyntaxFlags::default(),
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             children_start,
         ))
     }
 
     fn parse_prefix_enum_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
@@ -644,18 +633,18 @@ where
             enum_flags.set_flag(SyntaxFlags::TYPE_PARAMETERS);
         }
 
-        self.expect(TokenKind::LeftCurlyBrace)?;
+        self.expect(Token::LeftCurlyBrace)?;
 
-        let variants_start = self.previous_token.span.start();
+        let variants_start = self.previous_span.start();
         let variants_children_start = self.child_buffer.len();
 
-        while !self.allow(TokenKind::RightCurlyBrace) {
-            let start = self.current_token.span.start();
+        while !self.allow(Token::RightCurlyBrace) {
+            let start = self.current_span.start();
 
             let path_node = self.expect_simple_path()?;
 
-            match self.current_token.kind {
-                TokenKind::Comma => {
+            match self.current_token {
+                Token::Comma => {
                     self.advance();
 
                     let variant_node = SyntaxKind::EnumUnitVariant.empty(path_node.span);
@@ -663,7 +652,7 @@ where
 
                     self.child_buffer.push(variant_id);
                 }
-                TokenKind::RightCurlyBrace => {
+                Token::RightCurlyBrace => {
                     self.advance();
 
                     let variant_node = SyntaxKind::EnumUnitVariant.empty(path_node.span);
@@ -673,47 +662,47 @@ where
 
                     break;
                 }
-                TokenKind::LeftParenthesis => {
+                Token::LeftParenthesis => {
                     let path_id = self.tree.add_node(path_node);
 
                     let fields_node = self.parse_tuple_fields()?;
                     let fields_id = self.tree.add_node(fields_node);
 
                     let variant_node = SyntaxKind::EnumTupleFieldsVariant.with_binary_children(
-                        Span::new(start, self.previous_token.span.end()),
+                        Span::new(start, self.previous_span.end()),
                         path_id,
                         fields_id,
                     );
                     let variant_id = self.tree.add_node(variant_node);
 
                     self.child_buffer.push(variant_id);
-                    self.allow(TokenKind::Comma);
+                    self.allow(Token::Comma);
                 }
-                TokenKind::LeftCurlyBrace => {
+                Token::LeftCurlyBrace => {
                     let path_id = self.tree.add_node(path_node);
 
                     let fields_node = self.parse_named_fields_declaration()?;
                     let fields_id = self.tree.add_node(fields_node);
 
                     let variant_node = SyntaxKind::EnumNamedFieldsVariant.with_binary_children(
-                        Span::new(start, self.previous_token.span.end()),
+                        Span::new(start, self.previous_span.end()),
                         path_id,
                         fields_id,
                     );
                     let variant_id = self.tree.add_node(variant_node);
 
                     self.child_buffer.push(variant_id);
-                    self.allow(TokenKind::Comma);
+                    self.allow(Token::Comma);
                 }
                 _ => {
                     return Err(ParseError::ExpectedMultipleTokens {
                         expected: &[
-                            TokenKind::Comma,
-                            TokenKind::LeftParenthesis,
-                            TokenKind::LeftCurlyBrace,
-                            TokenKind::RightCurlyBrace,
+                            Token::Comma,
+                            Token::LeftParenthesis,
+                            Token::LeftCurlyBrace,
+                            Token::RightCurlyBrace,
                         ],
-                        found: self.current_token.kind,
+                        found: self.current_token,
                         position: self.current_position(),
                     });
                 }
@@ -723,7 +712,7 @@ where
         let variants_node = self.create_node(
             SyntaxKind::EnumVariants,
             SyntaxFlags::default(),
-            Span::new(variants_start, self.previous_token.span.end()),
+            Span::new(variants_start, self.previous_span.end()),
             variants_children_start,
         );
         let variants_id = self.tree.add_node(variants_node);
@@ -733,13 +722,13 @@ where
         Ok(self.create_node(
             SyntaxKind::EnumItem,
             enum_flags,
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             enum_children_start,
         ))
     }
 
     fn parse_prefix_fn_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
@@ -759,7 +748,7 @@ where
         Ok(self.create_node(
             SyntaxKind::FunctionItem,
             function_flags,
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             children_start,
         ))
     }
@@ -784,7 +773,7 @@ where
             flags.set_flag(SyntaxFlags::VALUE_PARAMETERS);
         }
 
-        if self.allow(TokenKind::ArrowThin) {
+        if self.allow(Token::ArrowThin) {
             let return_type_node = self.parse_type()?;
             let return_type_id = self.tree.add_node(return_type_node);
 
@@ -803,32 +792,31 @@ where
     }
 
     fn parse_block_expression(&mut self) -> Result<SyntaxNode, ParseError> {
-        self.check(TokenKind::LeftCurlyBrace)?;
+        self.check(Token::LeftCurlyBrace)?;
         self.parse_prefix_left_brace()
     }
 
     fn parse_value_parameters(&mut self) -> Result<Option<SyntaxNode>, ParseError> {
-        self.expect(TokenKind::LeftParenthesis)?;
+        self.expect(Token::LeftParenthesis)?;
 
-        let start = self.previous_token.span.start();
+        let start = self.previous_span.start();
 
         let children_start = self.child_buffer.len();
 
-        let reference = self.allow(TokenKind::Ampersand);
+        let reference = self.allow(Token::Ampersand);
         let self_value = if reference {
-            self.expect(TokenKind::SelfValue)?;
+            self.expect(Token::SelfValue)?;
 
             true
         } else {
-            self.allow(TokenKind::SelfValue)
+            self.allow(Token::SelfValue)
         };
 
         if self_value {
             let self_parameter_node = if reference {
-                SyntaxKind::SelfReferenceParameter
-                    .empty(Span::new(start, self.previous_token.span.end()))
+                SyntaxKind::SelfReferenceParameter.empty(Span::new(start, self.previous_span.end()))
             } else {
-                SyntaxKind::SelfParameter.empty(self.previous_token.span)
+                SyntaxKind::SelfParameter.empty(self.previous_span)
             };
             let self_parameter_id = self.tree.add_node(self_parameter_node);
 
@@ -844,18 +832,18 @@ where
 
             self.child_buffer.push(value_parameter_id);
 
-            if self.current_token.kind != TokenKind::RightParenthesis {
-                self.expect(TokenKind::Comma)?;
+            if self.current_token != Token::RightParenthesis {
+                self.expect(Token::Comma)?;
             }
         }
 
-        while !self.allow(TokenKind::RightParenthesis) {
+        while !self.allow(Token::RightParenthesis) {
             let parameter_children_start = self.child_buffer.len();
 
             let parameter_path_node = self.expect_simple_path()?;
             let parameter_path_id = self.tree.add_node(parameter_path_node);
 
-            self.expect(TokenKind::Colon)?;
+            self.expect(Token::Colon)?;
 
             let parameter_type_node_id = self.parse_type()?;
             let parameter_type_id = self.tree.add_node(parameter_type_node_id);
@@ -876,13 +864,13 @@ where
 
             self.child_buffer.push(value_parameter_id);
 
-            match self.current_token.kind {
-                TokenKind::Comma => self.advance(),
-                TokenKind::RightParenthesis => {}
+            match self.current_token {
+                Token::Comma => self.advance(),
+                Token::RightParenthesis => {}
                 _ => {
                     return Err(ParseError::ExpectedMultipleTokens {
-                        expected: &[TokenKind::Comma, TokenKind::RightParenthesis],
-                        found: self.current_token.kind,
+                        expected: &[Token::Comma, Token::RightParenthesis],
+                        found: self.current_token,
                         position: self.current_position(),
                     });
                 }
@@ -893,7 +881,7 @@ where
             Ok(Some(self.create_node(
                 SyntaxKind::ValueParameters,
                 SyntaxFlags::default(),
-                Span::new(start, self.previous_token.span.end()),
+                Span::new(start, self.previous_span.end()),
                 children_start,
             )))
         } else {
@@ -902,7 +890,7 @@ where
     }
 
     fn parse_prefix_impl_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         let impl_children_start = self.child_buffer.len();
         let mut impl_flags = SyntaxFlags::default();
@@ -925,7 +913,7 @@ where
             impl_flags.set_flag(SyntaxFlags::TRAIT_TYPE_ARGUMENTS);
         }
 
-        if self.allow(TokenKind::For) {
+        if self.allow(Token::For) {
             let trait_path_id = self.tree.add_node(first_path_node);
             let mut self_type_node = self.expect_path()?;
             self_type_node.kind = SyntaxKind::TypePath;
@@ -955,12 +943,12 @@ where
             impl_flags.set_flag(SyntaxFlags::WHERE_CLAUSE);
         }
 
-        self.expect(TokenKind::LeftCurlyBrace)?;
+        self.expect(Token::LeftCurlyBrace)?;
 
-        let body_start = self.previous_token.span.start();
+        let body_start = self.previous_span.start();
         let body_children_start = self.child_buffer.len();
 
-        while !self.allow(TokenKind::RightCurlyBrace) {
+        while !self.allow(Token::RightCurlyBrace) {
             match self.expect_impl_item() {
                 Ok(item) => {
                     let item_id = self.tree.add_node(item);
@@ -974,7 +962,7 @@ where
         let body_node = self.create_node(
             SyntaxKind::ImplBody,
             SyntaxFlags::default(),
-            Span::new(body_start, self.previous_token.span.end()),
+            Span::new(body_start, self.previous_span.end()),
             body_children_start,
         );
         let body_id = self.tree.add_node(body_node);
@@ -984,13 +972,13 @@ where
         Ok(self.create_node(
             SyntaxKind::ImplItem,
             impl_flags,
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             impl_children_start,
         ))
     }
 
     fn parse_prefix_trait_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
@@ -1008,7 +996,7 @@ where
             None
         };
 
-        let supertraits_id = if self.allow(TokenKind::Colon) {
+        let supertraits_id = if self.allow(Token::Colon) {
             let supertraits_node = self.parse_trait_bounds()?;
             trait_flags.set_flag(SyntaxFlags::SUPERTRAITS);
 
@@ -1025,26 +1013,26 @@ where
             None
         };
 
-        self.expect(TokenKind::LeftCurlyBrace)?;
+        self.expect(Token::LeftCurlyBrace)?;
 
         let body_children_start = self.child_buffer.len();
-        let body_start = self.previous_token.span.start();
+        let body_start = self.previous_span.start();
 
-        while !self.allow(TokenKind::RightCurlyBrace) {
-            match self.current_token.kind {
-                TokenKind::Fn => {
+        while !self.allow(Token::RightCurlyBrace) {
+            match self.current_token {
+                Token::Fn => {
                     let method_node = self.parse_trait_function_item()?;
                     let method_id = self.tree.add_node(method_node);
 
                     self.child_buffer.push(method_id);
                 }
-                TokenKind::Const => {
+                Token::Const => {
                     let const_node = self.parse_trait_const_item()?;
                     let const_id = self.tree.add_node(const_node);
 
                     self.child_buffer.push(const_id);
                 }
-                TokenKind::Type => {
+                Token::Type => {
                     let type_node = self.parse_trait_type()?;
                     let type_id = self.tree.add_node(type_node);
 
@@ -1052,8 +1040,8 @@ where
                 }
                 _ => {
                     return Err(ParseError::ExpectedMultipleTokens {
-                        expected: &[TokenKind::Fn, TokenKind::Const, TokenKind::Type],
-                        found: self.current_token.kind,
+                        expected: &[Token::Fn, Token::Const, Token::Type],
+                        found: self.current_token,
                         position: self.current_position(),
                     });
                 }
@@ -1063,7 +1051,7 @@ where
         let body_node = self.create_node(
             SyntaxKind::TraitBody,
             SyntaxFlags::default(),
-            Span::new(body_start, self.previous_token.span.end()),
+            Span::new(body_start, self.previous_span.end()),
             body_children_start,
         );
         let body_id = self.tree.add_node(body_node);
@@ -1086,13 +1074,13 @@ where
         Ok(self.create_node(
             SyntaxKind::TraitItem,
             trait_flags,
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             trait_children_start,
         ))
     }
 
     fn parse_prefix_type_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
@@ -1111,44 +1099,44 @@ where
             flags.set_flag(SyntaxFlags::TYPE_PARAMETERS);
         }
 
-        self.expect(TokenKind::Equal)?;
+        self.expect(Token::Equal)?;
 
         let type_node = self.parse_type()?;
         let type_id = self.tree.add_node(type_node);
 
         self.child_buffer.push(type_id);
 
-        self.expect(TokenKind::Semicolon)?;
+        self.expect(Token::Semicolon)?;
 
         Ok(self.create_node(
             SyntaxKind::TypeItem,
             flags,
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             children_start,
         ))
     }
 
     fn parse_prefix_const_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
         let name_node = self.expect_simple_path()?;
         let name_id = self.tree.add_node(name_node);
 
-        self.expect(TokenKind::Colon)?;
+        self.expect(Token::Colon)?;
 
         let type_node = self.parse_type()?;
         let type_id = self.tree.add_node(type_node);
 
-        self.expect(TokenKind::Equal)?;
+        self.expect(Token::Equal)?;
 
         let expression_statement_node = self.pratt(Precedence::None)?;
 
         if expression_statement_node.kind != SyntaxKind::ExpressionStatement {
             return Err(ParseError::ExpectedToken {
-                expected: TokenKind::Semicolon,
-                found: self.current_token.kind,
+                expected: Token::Semicolon,
+                found: self.current_token,
                 position: self.current_position(),
             });
         }
@@ -1161,117 +1149,117 @@ where
             children,
             children_kind: SyntaxChildrenKind::Many,
             flags: SyntaxFlags::default(),
-            span: Span::new(start, self.previous_token.span.end()),
+            span: Span::new(start, self.previous_span.end()),
         })
     }
 
     fn parse_type(&mut self) -> Result<SyntaxNode, ParseError> {
-        match self.current_token.kind {
-            TokenKind::Bang => {
+        match self.current_token {
+            Token::Bang => {
                 self.advance();
 
-                Ok(SyntaxKind::NeverType.empty(self.previous_token.span))
+                Ok(SyntaxKind::NeverType.empty(self.previous_span))
             }
-            TokenKind::Bool => {
+            Token::Bool => {
                 self.advance();
 
-                Ok(SyntaxKind::BooleanType.empty(self.previous_token.span))
+                Ok(SyntaxKind::BooleanType.empty(self.previous_span))
             }
-            TokenKind::Char => {
+            Token::Char => {
                 self.advance();
 
-                Ok(SyntaxKind::CharacterType.empty(self.previous_token.span))
+                Ok(SyntaxKind::CharacterType.empty(self.previous_span))
             }
-            TokenKind::SelfType => {
+            Token::SelfType => {
                 self.advance();
 
-                Ok(SyntaxKind::SelfType.empty(self.previous_token.span))
+                Ok(SyntaxKind::SelfType.empty(self.previous_span))
             }
-            TokenKind::Str => {
+            Token::Str => {
                 self.advance();
 
-                Ok(SyntaxKind::StringType.empty(self.previous_token.span))
+                Ok(SyntaxKind::StringType.empty(self.previous_span))
             }
-            TokenKind::U8 => {
+            Token::U8 => {
                 self.advance();
 
-                Ok(SyntaxKind::U8Type.empty(self.previous_token.span))
+                Ok(SyntaxKind::U8Type.empty(self.previous_span))
             }
-            TokenKind::I8 => {
+            Token::I8 => {
                 self.advance();
 
-                Ok(SyntaxKind::I8Type.empty(self.previous_token.span))
+                Ok(SyntaxKind::I8Type.empty(self.previous_span))
             }
-            TokenKind::U16 => {
+            Token::U16 => {
                 self.advance();
 
-                Ok(SyntaxKind::U16Type.empty(self.previous_token.span))
+                Ok(SyntaxKind::U16Type.empty(self.previous_span))
             }
-            TokenKind::I16 => {
+            Token::I16 => {
                 self.advance();
 
-                Ok(SyntaxKind::I16Type.empty(self.previous_token.span))
+                Ok(SyntaxKind::I16Type.empty(self.previous_span))
             }
-            TokenKind::U32 => {
+            Token::U32 => {
                 self.advance();
 
-                Ok(SyntaxKind::U32Type.empty(self.previous_token.span))
+                Ok(SyntaxKind::U32Type.empty(self.previous_span))
             }
-            TokenKind::I32 => {
+            Token::I32 => {
                 self.advance();
 
-                Ok(SyntaxKind::I32Type.empty(self.previous_token.span))
+                Ok(SyntaxKind::I32Type.empty(self.previous_span))
             }
-            TokenKind::U64 => {
+            Token::U64 => {
                 self.advance();
 
-                Ok(SyntaxKind::U64Type.empty(self.previous_token.span))
+                Ok(SyntaxKind::U64Type.empty(self.previous_span))
             }
-            TokenKind::I64 => {
+            Token::I64 => {
                 self.advance();
 
-                Ok(SyntaxKind::I64Type.empty(self.previous_token.span))
+                Ok(SyntaxKind::I64Type.empty(self.previous_span))
             }
-            TokenKind::U128 => {
+            Token::U128 => {
                 self.advance();
 
-                Ok(SyntaxKind::U128Type.empty(self.previous_token.span))
+                Ok(SyntaxKind::U128Type.empty(self.previous_span))
             }
-            TokenKind::I128 => {
+            Token::I128 => {
                 self.advance();
 
-                Ok(SyntaxKind::I128Type.empty(self.previous_token.span))
+                Ok(SyntaxKind::I128Type.empty(self.previous_span))
             }
-            TokenKind::USize => {
+            Token::USize => {
                 self.advance();
 
-                Ok(SyntaxKind::USizeType.empty(self.previous_token.span))
+                Ok(SyntaxKind::USizeType.empty(self.previous_span))
             }
-            TokenKind::ISize => {
+            Token::ISize => {
                 self.advance();
 
-                Ok(SyntaxKind::ISizeType.empty(self.previous_token.span))
+                Ok(SyntaxKind::ISizeType.empty(self.previous_span))
             }
-            TokenKind::F32 => {
+            Token::F32 => {
                 self.advance();
 
-                Ok(SyntaxKind::F32Type.empty(self.previous_token.span))
+                Ok(SyntaxKind::F32Type.empty(self.previous_span))
             }
-            TokenKind::F64 => {
+            Token::F64 => {
                 self.advance();
 
-                Ok(SyntaxKind::F64Type.empty(self.previous_token.span))
+                Ok(SyntaxKind::F64Type.empty(self.previous_span))
             }
-            TokenKind::Identifier => {
-                let start = self.current_token.span.start();
+            Token::Identifier => {
+                let start = self.current_span.start();
 
-                self.expect(TokenKind::Identifier)?;
+                self.expect(Token::Identifier)?;
 
                 let children_start = self.child_buffer.len();
-                let mut last_segment_span = self.previous_token.span;
+                let mut last_segment_span = self.previous_span;
 
                 loop {
-                    if !self.allow(TokenKind::DoubleColon) {
+                    if !self.allow(Token::DoubleColon) {
                         if let Some(type_arguments) = self.allow_type_arguments()? {
                             let type_arguments_id = self.tree.add_node(type_arguments);
                             let segment = SyntaxKind::PathSegment
@@ -1289,13 +1277,13 @@ where
                         break;
                     }
 
-                    if !self.allow(TokenKind::Less) {
+                    if !self.allow(Token::Less) {
                         let segment = SyntaxKind::PathSegment.empty(last_segment_span);
 
                         self.child_buffer.push(self.tree.add_node(segment));
-                        self.expect(TokenKind::Identifier)?;
+                        self.expect(Token::Identifier)?;
 
-                        last_segment_span = self.previous_token.span;
+                        last_segment_span = self.previous_span;
 
                         continue;
                     }
@@ -1314,18 +1302,18 @@ where
 
                     self.child_buffer.push(self.tree.add_node(segment));
 
-                    if !self.allow(TokenKind::DoubleColon) {
+                    if !self.allow(Token::DoubleColon) {
                         break;
                     }
 
-                    self.expect(TokenKind::Identifier)?;
+                    self.expect(Token::Identifier)?;
 
-                    last_segment_span = self.previous_token.span;
+                    last_segment_span = self.previous_span;
 
                     continue;
                 }
 
-                let end = self.previous_token.span.end();
+                let end = self.previous_span.end();
 
                 Ok(self.create_node(
                     SyntaxKind::TypePath,
@@ -1334,94 +1322,94 @@ where
                     children_start,
                 ))
             }
-            TokenKind::LeftParenthesis => {
-                let start = self.current_token.span.start();
+            Token::LeftParenthesis => {
+                let start = self.current_span.start();
 
                 self.advance();
 
                 let children_start = self.child_buffer.len();
 
-                while !self.allow(TokenKind::RightParenthesis) {
+                while !self.allow(Token::RightParenthesis) {
                     let type_node = self.parse_type()?;
                     let type_id = self.tree.add_node(type_node);
 
                     self.child_buffer.push(type_id);
 
-                    self.allow(TokenKind::Comma);
+                    self.allow(Token::Comma);
                 }
 
                 Ok(self.create_node(
                     SyntaxKind::TupleType,
                     SyntaxFlags::default(),
-                    Span::new(start, self.previous_token.span.end()),
+                    Span::new(start, self.previous_span.end()),
                     children_start,
                 ))
             }
-            TokenKind::LeftSquareBracket => {
-                let start = self.current_token.span.start();
+            Token::LeftSquareBracket => {
+                let start = self.current_span.start();
 
                 self.advance();
 
                 let element_type_node = self.parse_type()?;
                 let element_type_id = self.tree.add_node(element_type_node);
 
-                self.expect(TokenKind::Semicolon)?;
-                self.expect(TokenKind::IntegerLiteral)?;
+                self.expect(Token::Semicolon)?;
+                self.expect(Token::IntegerLiteral)?;
 
-                let length_node = SyntaxKind::IntegerExpression.empty(self.previous_token.span);
+                let length_node = SyntaxKind::IntegerExpression.empty(self.previous_span);
                 let length_id = self.tree.add_node(length_node);
 
-                self.expect(TokenKind::RightSquareBracket)?;
+                self.expect(Token::RightSquareBracket)?;
 
                 Ok(SyntaxKind::ArrayType.with_binary_children(
-                    Span::new(start, self.previous_token.span.end()),
+                    Span::new(start, self.previous_span.end()),
                     element_type_id,
                     length_id,
                 ))
             }
-            TokenKind::Fn => {
-                let start = self.current_token.span.start();
+            Token::Fn => {
+                let start = self.current_span.start();
 
                 self.advance();
-                self.expect(TokenKind::LeftParenthesis)?;
+                self.expect(Token::LeftParenthesis)?;
 
                 let children_start = self.child_buffer.len();
 
-                while !self.allow(TokenKind::RightParenthesis) {
+                while !self.allow(Token::RightParenthesis) {
                     let parameter_type_node = self.parse_type()?;
                     let parameter_type_id = self.tree.add_node(parameter_type_node);
 
                     self.child_buffer.push(parameter_type_id);
 
-                    self.allow(TokenKind::Comma);
+                    self.allow(Token::Comma);
                 }
 
                 let value_parameter_types_node = self.create_node(
                     SyntaxKind::FunctionTypeValueParameterTypes,
                     SyntaxFlags::default(),
-                    Span::new(start, self.previous_token.span.end()),
+                    Span::new(start, self.previous_span.end()),
                     children_start,
                 );
                 let value_parameter_types_node_id = self.tree.add_node(value_parameter_types_node);
 
-                if self.allow(TokenKind::ArrowThin) {
+                if self.allow(Token::ArrowThin) {
                     let return_type_node = self.parse_type()?;
                     let return_type_id = self.tree.add_node(return_type_node);
 
                     Ok(SyntaxKind::FunctionType.with_binary_children(
-                        Span::new(start, self.previous_token.span.end()),
+                        Span::new(start, self.previous_span.end()),
                         value_parameter_types_node_id,
                         return_type_id,
                     ))
                 } else {
                     Ok(SyntaxKind::FunctionType.with_single_child(
-                        Span::new(start, self.previous_token.span.end()),
+                        Span::new(start, self.previous_span.end()),
                         value_parameter_types_node_id,
                     ))
                 }
             }
-            TokenKind::Ampersand => {
-                let start = self.current_token.span.start();
+            Token::Ampersand => {
+                let start = self.current_span.start();
 
                 self.advance();
 
@@ -1429,49 +1417,49 @@ where
                 let type_id = self.tree.add_node(type_node);
 
                 Ok(SyntaxKind::ReferenceType
-                    .with_single_child(Span::new(start, self.previous_token.span.end()), type_id))
+                    .with_single_child(Span::new(start, self.previous_span.end()), type_id))
             }
             _ => Err(ParseError::ExpectedMultipleTokens {
                 expected: &[
-                    TokenKind::Ampersand,
-                    TokenKind::Identifier,
-                    TokenKind::Bool,
-                    TokenKind::I8,
-                    TokenKind::I16,
-                    TokenKind::I32,
-                    TokenKind::I64,
-                    TokenKind::I128,
-                    TokenKind::ISize,
-                    TokenKind::U8,
-                    TokenKind::U16,
-                    TokenKind::U32,
-                    TokenKind::U64,
-                    TokenKind::U128,
-                    TokenKind::USize,
-                    TokenKind::F32,
-                    TokenKind::F64,
-                    TokenKind::Char,
-                    TokenKind::Str,
-                    TokenKind::Fn,
-                    TokenKind::SelfType,
-                    TokenKind::LeftParenthesis,
-                    TokenKind::LeftSquareBracket,
+                    Token::Ampersand,
+                    Token::Identifier,
+                    Token::Bool,
+                    Token::I8,
+                    Token::I16,
+                    Token::I32,
+                    Token::I64,
+                    Token::I128,
+                    Token::ISize,
+                    Token::U8,
+                    Token::U16,
+                    Token::U32,
+                    Token::U64,
+                    Token::U128,
+                    Token::USize,
+                    Token::F32,
+                    Token::F64,
+                    Token::Char,
+                    Token::Str,
+                    Token::Fn,
+                    Token::SelfType,
+                    Token::LeftParenthesis,
+                    Token::LeftSquareBracket,
                 ],
-                found: self.current_token.kind,
+                found: self.current_token,
                 position: self.current_position(),
             }),
         }
     }
 
     fn parse_prefix_let_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
-        let is_mutable = self.allow(TokenKind::Mut);
+        let is_mutable = self.allow(Token::Mut);
         let path_node = self.expect_simple_path()?;
         let path_id = self.tree.add_node(path_node);
-        let type_notation_id = if self.allow(TokenKind::Colon) {
+        let type_notation_id = if self.allow(Token::Colon) {
             let type_node = self.parse_type()?;
             let type_id = self.tree.add_node(type_node);
 
@@ -1480,15 +1468,15 @@ where
             None
         };
 
-        self.expect(TokenKind::Equal)?;
+        self.expect(Token::Equal)?;
 
         let expression_id = {
             let expression_statement_node = self.pratt(Precedence::None)?;
 
             if expression_statement_node.kind != SyntaxKind::ExpressionStatement {
                 return Err(ParseError::ExpectedToken {
-                    found: self.current_token.kind,
-                    expected: TokenKind::Semicolon,
+                    found: self.current_token,
+                    expected: Token::Semicolon,
                     position: self.current_position(),
                 });
             }
@@ -1496,7 +1484,7 @@ where
             expression_statement_node.children.left_id()
         };
 
-        let span = Span::new(start, self.previous_token.span.end());
+        let span = Span::new(start, self.previous_span.end());
 
         let mut let_statement_node = if let Some(type_notation_id) = type_notation_id {
             let children = self
@@ -1538,7 +1526,7 @@ where
         let expression_id = self.tree.add_node(expression_node);
 
         Ok(SyntaxKind::AssignmentExpression.with_binary_children(
-            Span::new(left.span.start(), self.previous_token.span.end()),
+            Span::new(left.span.start(), self.previous_span.end()),
             left_id,
             expression_id,
         ))
@@ -1547,9 +1535,9 @@ where
     fn parse_prefix_boolean(&mut self) -> Result<SyntaxNode, ParseError> {
         self.advance();
 
-        let mut node = SyntaxKind::BooleanExpression.empty(self.previous_token.span);
+        let mut node = SyntaxKind::BooleanExpression.empty(self.previous_span);
 
-        if self.previous_token.kind == TokenKind::True {
+        if self.previous_token == Token::True {
             node.flags.set_flag(SyntaxFlags::TRUE);
         }
 
@@ -1559,66 +1547,66 @@ where
     fn parse_prefix_character(&mut self) -> Result<SyntaxNode, ParseError> {
         self.advance();
 
-        Ok(SyntaxKind::CharacterExpression.empty(self.previous_token.span))
+        Ok(SyntaxKind::CharacterExpression.empty(self.previous_span))
     }
 
     fn parse_prefix_float(&mut self) -> Result<SyntaxNode, ParseError> {
         self.advance();
 
-        Ok(SyntaxKind::FloatExpression.empty(self.previous_token.span))
+        Ok(SyntaxKind::FloatExpression.empty(self.previous_span))
     }
 
     fn parse_prefix_hexadecimal_integer(&mut self) -> Result<SyntaxNode, ParseError> {
         self.advance();
 
-        Ok(SyntaxKind::HexadecimalExpression.empty(self.previous_token.span))
+        Ok(SyntaxKind::HexadecimalExpression.empty(self.previous_span))
     }
 
     fn parse_prefix_integer(&mut self) -> Result<SyntaxNode, ParseError> {
         self.advance();
 
-        Ok(SyntaxKind::IntegerExpression.empty(self.previous_token.span))
+        Ok(SyntaxKind::IntegerExpression.empty(self.previous_span))
     }
 
     fn parse_prefix_string(&mut self) -> Result<SyntaxNode, ParseError> {
         self.advance();
 
-        Ok(SyntaxKind::StringExpression.empty(self.previous_token.span))
+        Ok(SyntaxKind::StringExpression.empty(self.previous_span))
     }
 
     fn parse_prefix_unary_operator(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
-        let kind = match self.current_token.kind {
-            TokenKind::Minus => SyntaxKind::NegationExpression,
-            TokenKind::Bang => SyntaxKind::NotExpression,
+        let start = self.current_span.start();
+        let kind = match self.current_token {
+            Token::Minus => SyntaxKind::NegationExpression,
+            Token::Bang => SyntaxKind::NotExpression,
             _ => {
                 return Err(ParseError::ExpectedMultipleTokens {
-                    expected: &[TokenKind::Minus, TokenKind::Bang],
-                    found: self.current_token.kind,
+                    expected: &[Token::Minus, Token::Bang],
+                    found: self.current_token,
                     position: self.current_position(),
                 });
             }
         };
-        let operator_precedence = ParseRule::<E>::from(self.current_token.kind).precedence;
+        let operator_precedence = ParseRule::<E>::from(self.current_token).precedence;
 
         self.advance();
 
         let expression_node = self.parse_sub_expression(operator_precedence)?;
         let expression_id = self.tree.add_node(expression_node);
-        let end = self.previous_token.span.end();
+        let end = self.previous_span.end();
 
         Ok(kind.with_single_child(Span::new(start, end), expression_id))
     }
 
     fn parse_prefix_reference_operator(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
-        let operator_precedence = ParseRule::<E>::from(self.current_token.kind).precedence;
+        let start = self.current_span.start();
+        let operator_precedence = ParseRule::<E>::from(self.current_token).precedence;
 
         self.advance();
 
         let expression_node = self.parse_sub_expression(operator_precedence)?;
         let expression_id = self.tree.add_node(expression_node);
-        let end = self.previous_token.span.end();
+        let end = self.previous_span.end();
 
         Ok(ReferenceExpression.with_single_child(Span::new(start, end), expression_id))
     }
@@ -1626,54 +1614,54 @@ where
     fn parse_infix_binary_operator(&mut self, left: SyntaxNode) -> Result<SyntaxNode, ParseError> {
         let start = left.span.start();
 
-        let operator = self.current_token.kind;
+        let operator = self.current_token;
         let node_kind = match operator {
-            TokenKind::Plus => SyntaxKind::AdditionExpression,
-            TokenKind::PlusEqual => SyntaxKind::AdditionAssignmentExpression,
-            TokenKind::Minus => SyntaxKind::SubtractionExpression,
-            TokenKind::MinusEqual => SyntaxKind::SubtractionAssignmentExpression,
-            TokenKind::Asterisk => SyntaxKind::MultiplicationExpression,
-            TokenKind::AsteriskEqual => SyntaxKind::MultiplicationAssignmentExpression,
-            TokenKind::Slash => SyntaxKind::DivisionExpression,
-            TokenKind::SlashEqual => SyntaxKind::DivisionAssignmentExpression,
-            TokenKind::Percent => SyntaxKind::ModuloExpression,
-            TokenKind::PercentEqual => SyntaxKind::ModuloAssignmentExpression,
-            TokenKind::Caret => SyntaxKind::ExponentExpression,
-            TokenKind::CaretEqual => SyntaxKind::ExponentAssignmentExpression,
-            TokenKind::DoubleEqual => SyntaxKind::EqualExpression,
-            TokenKind::BangEqual => SyntaxKind::NotEqualExpression,
-            TokenKind::Greater => SyntaxKind::GreaterThanExpression,
-            TokenKind::GreaterEqual => SyntaxKind::GreaterThanOrEqualExpression,
-            TokenKind::Less => SyntaxKind::LessThanExpression,
-            TokenKind::LessEqual => SyntaxKind::LessThanOrEqualExpression,
-            TokenKind::DoubleAmpersand => SyntaxKind::AndExpression,
-            TokenKind::DoublePipe => SyntaxKind::OrExpression,
-            TokenKind::DoubleDot => SyntaxKind::RangeExpression,
-            TokenKind::DoubleDotEqual => SyntaxKind::RangeInclusiveExpression,
+            Token::Plus => SyntaxKind::AdditionExpression,
+            Token::PlusEqual => SyntaxKind::AdditionAssignmentExpression,
+            Token::Minus => SyntaxKind::SubtractionExpression,
+            Token::MinusEqual => SyntaxKind::SubtractionAssignmentExpression,
+            Token::Asterisk => SyntaxKind::MultiplicationExpression,
+            Token::AsteriskEqual => SyntaxKind::MultiplicationAssignmentExpression,
+            Token::Slash => SyntaxKind::DivisionExpression,
+            Token::SlashEqual => SyntaxKind::DivisionAssignmentExpression,
+            Token::Percent => SyntaxKind::ModuloExpression,
+            Token::PercentEqual => SyntaxKind::ModuloAssignmentExpression,
+            Token::Caret => SyntaxKind::ExponentExpression,
+            Token::CaretEqual => SyntaxKind::ExponentAssignmentExpression,
+            Token::DoubleEqual => SyntaxKind::EqualExpression,
+            Token::BangEqual => SyntaxKind::NotEqualExpression,
+            Token::Greater => SyntaxKind::GreaterThanExpression,
+            Token::GreaterEqual => SyntaxKind::GreaterThanOrEqualExpression,
+            Token::Less => SyntaxKind::LessThanExpression,
+            Token::LessEqual => SyntaxKind::LessThanOrEqualExpression,
+            Token::DoubleAmpersand => SyntaxKind::AndExpression,
+            Token::DoublePipe => SyntaxKind::OrExpression,
+            Token::DoubleDot => SyntaxKind::RangeExpression,
+            Token::DoubleDotEqual => SyntaxKind::RangeInclusiveExpression,
             _ => {
                 return Err(ParseError::ExpectedMultipleTokens {
                     expected: &[
-                        TokenKind::Plus,
-                        TokenKind::PlusEqual,
-                        TokenKind::Minus,
-                        TokenKind::MinusEqual,
-                        TokenKind::Asterisk,
-                        TokenKind::AsteriskEqual,
-                        TokenKind::Slash,
-                        TokenKind::SlashEqual,
-                        TokenKind::Percent,
-                        TokenKind::PercentEqual,
-                        TokenKind::Caret,
-                        TokenKind::Greater,
-                        TokenKind::GreaterEqual,
-                        TokenKind::Less,
-                        TokenKind::LessEqual,
-                        TokenKind::DoubleEqual,
-                        TokenKind::BangEqual,
-                        TokenKind::DoubleAmpersand,
-                        TokenKind::DoublePipe,
-                        TokenKind::DoubleDot,
-                        TokenKind::DoubleDotEqual,
+                        Token::Plus,
+                        Token::PlusEqual,
+                        Token::Minus,
+                        Token::MinusEqual,
+                        Token::Asterisk,
+                        Token::AsteriskEqual,
+                        Token::Slash,
+                        Token::SlashEqual,
+                        Token::Percent,
+                        Token::PercentEqual,
+                        Token::Caret,
+                        Token::Greater,
+                        Token::GreaterEqual,
+                        Token::Less,
+                        Token::LessEqual,
+                        Token::DoubleEqual,
+                        Token::BangEqual,
+                        Token::DoubleAmpersand,
+                        Token::DoublePipe,
+                        Token::DoubleDot,
+                        Token::DoubleDotEqual,
                     ],
                     found: operator,
                     position: self.current_position(),
@@ -1696,7 +1684,7 @@ where
         let right_id = self.tree.add_node(right);
 
         Ok(node_kind.with_binary_children(
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             left_id,
             right_id,
         ))
@@ -1710,39 +1698,40 @@ where
 
         let type_node = self.parse_type()?;
         let type_id = self.tree.add_node(type_node);
-        let end = self.previous_token.span.end();
+        let end = self.previous_span.end();
 
         Ok(SyntaxKind::AsExpression.with_binary_children(Span::new(start, end), left_id, type_id))
     }
 
     fn parse_prefix_left_parenthesis(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
-        if self.allow(TokenKind::RightParenthesis) {
-            return Ok(SyntaxKind::GroupedExpression
-                .empty(Span::new(start, self.previous_token.span.end())));
+        if self.allow(Token::RightParenthesis) {
+            return Ok(
+                SyntaxKind::GroupedExpression.empty(Span::new(start, self.previous_span.end()))
+            );
         }
 
         let expression_node = self.parse_expression()?;
         let expression_id = self.tree.add_node(expression_node);
 
-        self.expect(TokenKind::RightParenthesis)?;
+        self.expect(Token::RightParenthesis)?;
 
-        let end = self.previous_token.span.end();
+        let end = self.previous_span.end();
 
         Ok(SyntaxKind::GroupedExpression.with_single_child(Span::new(start, end), expression_id))
     }
 
     fn parse_prefix_left_brace(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
         let children_start = self.child_buffer.len();
 
-        while !self.allow(TokenKind::RightCurlyBrace) {
+        while !self.allow(Token::RightCurlyBrace) {
             match self.pratt(Precedence::None) {
                 Ok(node) => {
                     let child_id = self.tree.add_node(node);
@@ -1756,13 +1745,13 @@ where
         Ok(self.create_node(
             SyntaxKind::BlockExpression,
             SyntaxFlags::default(),
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             children_start,
         ))
     }
 
     fn parse_prefix_if_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
@@ -1772,7 +1761,7 @@ where
         let then_node = self.parse_prefix_left_brace()?;
         let then_id = self.tree.add_node(then_node);
 
-        if self.current_token.kind == TokenKind::Else {
+        if self.current_token == Token::Else {
             let else_node = self.parse_else_expression()?;
             let else_id = self.tree.add_node(else_node);
             let children = self.tree.add_children([condition_id, then_id, else_id]);
@@ -1782,7 +1771,7 @@ where
                 children,
                 children_kind: SyntaxChildrenKind::Many,
                 flags: SyntaxFlags::default(),
-                span: Span::new(start, self.previous_token.span.end()),
+                span: Span::new(start, self.previous_span.end()),
             })
         } else {
             Ok(SyntaxNode {
@@ -1790,7 +1779,7 @@ where
                 children: SyntaxChildren::from_ids(condition_id, then_id),
                 children_kind: SyntaxChildrenKind::Binary,
                 flags: SyntaxFlags::default(),
-                span: Span::new(start, self.previous_token.span.end()),
+                span: Span::new(start, self.previous_span.end()),
             })
         }
     }
@@ -1798,19 +1787,19 @@ where
     fn parse_else_expression(&mut self) -> Result<SyntaxNode, ParseError> {
         self.advance();
 
-        match self.current_token.kind {
-            TokenKind::If => self.parse_prefix_if_keyword(),
-            TokenKind::LeftCurlyBrace => self.parse_prefix_left_brace(),
+        match self.current_token {
+            Token::If => self.parse_prefix_if_keyword(),
+            Token::LeftCurlyBrace => self.parse_prefix_left_brace(),
             _ => Err(ParseError::ExpectedMultipleTokens {
-                expected: &[TokenKind::If, TokenKind::LeftCurlyBrace],
-                found: self.current_token.kind,
+                expected: &[Token::If, Token::LeftCurlyBrace],
+                found: self.current_token,
                 position: self.current_position(),
             }),
         }
     }
 
     fn parse_prefix_while_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
@@ -1821,19 +1810,19 @@ where
         let body_id = self.tree.add_node(body_node);
 
         Ok(SyntaxKind::WhileExpression.with_binary_children(
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             condition_id,
             body_id,
         ))
     }
 
     fn parse_prefix_break_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
-        if self.allow(TokenKind::Semicolon) {
-            let end = self.previous_token.span.end();
+        if self.allow(Token::Semicolon) {
+            let end = self.previous_span.end();
 
             Ok(SyntaxKind::BreakExpression.empty(Span::new(start, end)))
         } else {
@@ -1841,62 +1830,59 @@ where
 
             if expression_statement_node.kind != SyntaxKind::ExpressionStatement {
                 return Err(ParseError::ExpectedToken {
-                    expected: TokenKind::Semicolon,
-                    found: self.current_token.kind,
+                    expected: Token::Semicolon,
+                    found: self.current_token,
                     position: self.current_position(),
                 });
             }
 
             let expression_id = expression_statement_node.children.left_id();
 
-            Ok(SyntaxKind::BreakExpression.with_single_child(
-                Span::new(start, self.previous_token.span.end()),
-                expression_id,
-            ))
+            Ok(SyntaxKind::BreakExpression
+                .with_single_child(Span::new(start, self.previous_span.end()), expression_id))
         }
     }
 
     fn parse_prefix_return_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
         self.advance();
 
-        if self.allow(TokenKind::Semicolon) {
-            Ok(SyntaxKind::ReturnExpression.empty(self.previous_token.span))
+        if self.allow(Token::Semicolon) {
+            Ok(SyntaxKind::ReturnExpression.empty(self.previous_span))
         } else {
             let expression_statement_node = self.parse_expression()?;
 
             if expression_statement_node.kind != SyntaxKind::ExpressionStatement {
                 return Err(ParseError::ExpectedToken {
-                    expected: TokenKind::Semicolon,
-                    found: self.current_token.kind,
+                    expected: Token::Semicolon,
+                    found: self.current_token,
                     position: self.current_position(),
                 });
             }
 
             let expression_id = expression_statement_node.children.left_id();
 
-            Ok(SyntaxKind::ReturnExpression
-                .with_single_child(self.previous_token.span, expression_id))
+            Ok(SyntaxKind::ReturnExpression.with_single_child(self.previous_span, expression_id))
         }
     }
 
     fn parse_prefix_self_keyword(&mut self) -> Result<SyntaxNode, ParseError> {
         self.advance();
 
-        Ok(SyntaxKind::SelfExpression.empty(self.previous_token.span))
+        Ok(SyntaxKind::SelfExpression.empty(self.previous_span))
     }
 
     fn parse_prefix_identifier(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
         let may_be_struct = !matches!(
-            self.previous_token.kind,
-            TokenKind::If
-                | TokenKind::While
-                | TokenKind::For
-                | TokenKind::DoubleEqual
-                | TokenKind::Less
-                | TokenKind::LessEqual
-                | TokenKind::Greater
-                | TokenKind::GreaterEqual
+            self.previous_token,
+            Token::If
+                | Token::While
+                | Token::For
+                | Token::DoubleEqual
+                | Token::Less
+                | Token::LessEqual
+                | Token::Greater
+                | Token::GreaterEqual
         );
 
         let mut path_node = self.expect_path()?;
@@ -1910,7 +1896,7 @@ where
                 children: SyntaxChildren::from_ids(path_id, struct_fields_id),
                 children_kind: SyntaxChildrenKind::Binary,
                 flags: SyntaxFlags::FIELDS,
-                span: Span::new(start, self.previous_token.span.end()),
+                span: Span::new(start, self.previous_span.end()),
             });
         }
 
@@ -1920,7 +1906,7 @@ where
     }
 
     fn parse_prefix_left_bracket(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
@@ -1929,43 +1915,42 @@ where
         let first_expression_node = self.parse_sub_expression(Precedence::Assignment)?;
         let first_expression_id = self.tree.add_node(first_expression_node);
 
-        if self.allow(TokenKind::Semicolon) {
-            self.expect(TokenKind::IntegerLiteral)?;
+        if self.allow(Token::Semicolon) {
+            self.expect(Token::IntegerLiteral)?;
 
-            let integer_expression_node =
-                SyntaxKind::IntegerExpression.empty(self.previous_token.span);
+            let integer_expression_node = SyntaxKind::IntegerExpression.empty(self.previous_span);
             let length_expression_id = self.tree.add_node(integer_expression_node);
 
-            self.expect(TokenKind::RightSquareBracket)?;
+            self.expect(Token::RightSquareBracket)?;
 
             return Ok(SyntaxNode {
                 kind: SyntaxKind::ArrayRepeatExpression,
                 children: SyntaxChildren::from_ids(first_expression_id, length_expression_id),
                 children_kind: SyntaxChildrenKind::Binary,
                 flags: SyntaxFlags::default(),
-                span: Span::new(start, self.previous_token.span.end()),
+                span: Span::new(start, self.previous_span.end()),
             });
         }
 
         self.child_buffer.push(first_expression_id);
 
-        if self.current_token.kind != TokenKind::RightSquareBracket {
-            self.expect(TokenKind::Comma)?;
+        if self.current_token != Token::RightSquareBracket {
+            self.expect(Token::Comma)?;
         }
 
-        while !self.allow(TokenKind::RightSquareBracket) {
+        while !self.allow(Token::RightSquareBracket) {
             let child_node = self.parse_expression()?;
             let child_id = self.tree.add_node(child_node);
 
             self.child_buffer.push(child_id);
 
-            match self.current_token.kind {
-                TokenKind::Comma => self.advance(),
-                TokenKind::RightSquareBracket => {}
+            match self.current_token {
+                Token::Comma => self.advance(),
+                Token::RightSquareBracket => {}
                 _ => {
                     return Err(ParseError::ExpectedMultipleTokens {
-                        expected: &[TokenKind::Comma, TokenKind::RightSquareBracket],
-                        found: self.current_token.kind,
+                        expected: &[Token::Comma, Token::RightSquareBracket],
+                        found: self.current_token,
                         position: self.current_position(),
                     });
                 }
@@ -1975,7 +1960,7 @@ where
         Ok(self.create_node(
             SyntaxKind::ArrayExpression,
             SyntaxFlags::default(),
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             children_start,
         ))
     }
@@ -1985,23 +1970,20 @@ where
         let left_id = self.tree.add_node(left);
 
         self.advance();
-        self.expect(TokenKind::Identifier)?;
+        self.expect(Token::Identifier)?;
 
         let children_start = self.child_buffer.len();
 
-        let field_name_node = SyntaxKind::SimplePath.empty(self.previous_token.span);
+        let field_name_node = SyntaxKind::SimplePath.empty(self.previous_span);
         let field_name_id = self.tree.add_node(field_name_node);
 
-        if !matches!(
-            self.current_token.kind,
-            TokenKind::Less | TokenKind::LeftParenthesis
-        ) {
+        if !matches!(self.current_token, Token::Less | Token::LeftParenthesis) {
             return Ok(SyntaxNode {
                 kind: SyntaxKind::FieldAccessExpression,
                 children: SyntaxChildren::from_ids(left_id, field_name_id),
                 children_kind: SyntaxChildrenKind::Binary,
                 flags: SyntaxFlags::default(),
-                span: Span::new(start, self.previous_token.span.end()),
+                span: Span::new(start, self.previous_span.end()),
             });
         }
 
@@ -2024,7 +2006,7 @@ where
             flags.set_flag(SyntaxFlags::VALUE_ARGUMENTS);
         }
 
-        let end = self.previous_token.span.end();
+        let end = self.previous_span.end();
 
         Ok(self.create_node(
             SyntaxKind::MethodCallExpression,
@@ -2043,9 +2025,9 @@ where
         let index_node = self.parse_expression()?;
         let index_id = self.tree.add_node(index_node);
 
-        self.expect(TokenKind::RightSquareBracket)?;
+        self.expect(Token::RightSquareBracket)?;
 
-        let end = self.previous_token.span.end();
+        let end = self.previous_span.end();
 
         Ok(SyntaxKind::IndexExpression.with_binary_children(
             Span::new(start, end),
@@ -2060,7 +2042,7 @@ where
 
         if let Some(value_arguments_node) = self.allow_value_arguments()? {
             let value_arguments_id = self.tree.add_node(value_arguments_node);
-            let end = self.previous_token.span.end();
+            let end = self.previous_span.end();
 
             Ok(SyntaxKind::CallExpression.with_binary_children(
                 Span::new(start, end),
@@ -2069,38 +2051,38 @@ where
             ))
         } else {
             Ok(SyntaxKind::CallExpression
-                .with_single_child(Span::new(start, self.previous_token.span.end()), left_id))
+                .with_single_child(Span::new(start, self.previous_span.end()), left_id))
         }
     }
 
     fn allow_value_arguments(&mut self) -> Result<Option<SyntaxNode>, ParseError> {
-        if !self.allow(TokenKind::LeftParenthesis) {
+        if !self.allow(Token::LeftParenthesis) {
             return Ok(None);
         }
 
-        let start = self.previous_token.span.start();
+        let start = self.previous_span.start();
         let children_start = self.child_buffer.len();
 
-        while !self.allow(TokenKind::RightParenthesis) {
+        while !self.allow(Token::RightParenthesis) {
             let argument_node = self.parse_expression()?;
             let argument_id = self.tree.add_node(argument_node);
 
             self.child_buffer.push(argument_id);
 
-            match self.current_token.kind {
-                TokenKind::Comma => self.advance(),
-                TokenKind::RightParenthesis => {}
+            match self.current_token {
+                Token::Comma => self.advance(),
+                Token::RightParenthesis => {}
                 _ => {
                     return Err(ParseError::ExpectedMultipleTokens {
-                        expected: &[TokenKind::Comma, TokenKind::RightParenthesis],
-                        found: self.current_token.kind,
+                        expected: &[Token::Comma, Token::RightParenthesis],
+                        found: self.current_token,
                         position: self.current_position(),
                     });
                 }
             };
         }
 
-        let end = self.previous_token.span.end();
+        let end = self.previous_span.end();
 
         if self.child_buffer.len() > children_start {
             Ok(Some(self.create_node(
@@ -2115,21 +2097,21 @@ where
     }
 
     fn expect_simple_path(&mut self) -> Result<SyntaxNode, ParseError> {
-        self.expect(TokenKind::Identifier)?;
+        self.expect(Token::Identifier)?;
 
-        Ok(SyntaxKind::SimplePath.empty(self.previous_token.span))
+        Ok(SyntaxKind::SimplePath.empty(self.previous_span))
     }
 
     fn expect_path(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
-        self.expect(TokenKind::Identifier)?;
+        self.expect(Token::Identifier)?;
 
         let children_start = self.child_buffer.len();
-        let mut last_segment_span = self.previous_token.span;
+        let mut last_segment_span = self.previous_span;
 
         loop {
-            if !self.allow(TokenKind::DoubleColon) {
+            if !self.allow(Token::DoubleColon) {
                 let segment = SyntaxKind::PathSegment.empty(last_segment_span);
 
                 self.child_buffer.push(self.tree.add_node(segment));
@@ -2137,7 +2119,7 @@ where
                 break;
             }
 
-            if self.current_token.kind == TokenKind::Less {
+            if self.current_token == Token::Less {
                 let Some(type_arguments) = self.allow_type_arguments()? else {
                     let segment = SyntaxKind::PathSegment.empty(last_segment_span);
 
@@ -2151,13 +2133,13 @@ where
 
                 self.child_buffer.push(self.tree.add_node(segment));
 
-                if !self.allow(TokenKind::DoubleColon) {
+                if !self.allow(Token::DoubleColon) {
                     break;
                 }
 
-                self.expect(TokenKind::Identifier)?;
+                self.expect(Token::Identifier)?;
 
-                last_segment_span = self.previous_token.span;
+                last_segment_span = self.previous_span;
 
                 continue;
             }
@@ -2165,12 +2147,12 @@ where
             let segment = SyntaxKind::PathSegment.empty(last_segment_span);
 
             self.child_buffer.push(self.tree.add_node(segment));
-            self.expect(TokenKind::Identifier)?;
+            self.expect(Token::Identifier)?;
 
-            last_segment_span = self.previous_token.span;
+            last_segment_span = self.previous_span;
         }
 
-        let end = self.previous_token.span.end();
+        let end = self.previous_span.end();
 
         Ok(self.create_node(
             SyntaxKind::Path,
@@ -2187,35 +2169,35 @@ where
         self.advance();
 
         Ok(SyntaxKind::ExpressionStatement
-            .with_single_child(Span::new(start, self.previous_token.span.end()), left_id))
+            .with_single_child(Span::new(start, self.previous_span.end()), left_id))
     }
 
     fn allow_type_parameters(&mut self) -> Result<Option<SyntaxNode>, ParseError> {
-        if !self.allow(TokenKind::Less) {
+        if !self.allow(Token::Less) {
             return Ok(None);
         }
 
-        let start = self.previous_token.span.start();
+        let start = self.previous_span.start();
         let children_start = self.child_buffer.len();
 
-        while !self.allow(TokenKind::Greater) {
-            let parameter_start = self.current_token.span.start();
+        while !self.allow(Token::Greater) {
+            let parameter_start = self.current_span.start();
 
             let type_parameter_path_node = self.expect_simple_path()?;
             let type_parameter_path_id = self.tree.add_node(type_parameter_path_node);
 
-            let type_parameter_node = if self.allow(TokenKind::Colon) {
+            let type_parameter_node = if self.allow(Token::Colon) {
                 let bounds_node = self.parse_trait_bounds()?;
                 let bounds_id = self.tree.add_node(bounds_node);
 
                 SyntaxKind::TypeParameter.with_binary_children(
-                    Span::new(parameter_start, self.previous_token.span.end()),
+                    Span::new(parameter_start, self.previous_span.end()),
                     type_parameter_path_id,
                     bounds_id,
                 )
             } else {
                 SyntaxKind::TypeParameter.with_single_child(
-                    Span::new(parameter_start, self.previous_token.span.end()),
+                    Span::new(parameter_start, self.previous_span.end()),
                     type_parameter_path_id,
                 )
             };
@@ -2223,13 +2205,13 @@ where
 
             self.child_buffer.push(type_parameter_id);
 
-            match self.current_token.kind {
-                TokenKind::Comma => self.advance(),
-                TokenKind::Greater => {}
+            match self.current_token {
+                Token::Comma => self.advance(),
+                Token::Greater => {}
                 _ => {
                     return Err(ParseError::ExpectedMultipleTokens {
-                        expected: &[TokenKind::Comma, TokenKind::Greater],
-                        found: self.current_token.kind,
+                        expected: &[Token::Comma, Token::Greater],
+                        found: self.current_token,
                         position: self.current_position(),
                     });
                 }
@@ -2239,13 +2221,13 @@ where
         Ok(Some(self.create_node(
             SyntaxKind::TypeParameters,
             SyntaxFlags::default(),
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             children_start,
         )))
     }
 
     fn parse_trait_bounds(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
         let children_start = self.child_buffer.len();
 
         let first_bound = self.expect_path()?;
@@ -2253,7 +2235,7 @@ where
 
         self.child_buffer.push(first_bound_id);
 
-        while self.allow(TokenKind::Plus) {
+        while self.allow(Token::Plus) {
             let bound = self.expect_path()?;
             let bound_id = self.tree.add_node(bound);
 
@@ -2263,7 +2245,7 @@ where
         Ok(self.create_node(
             SyntaxKind::TraitBounds,
             SyntaxFlags::default(),
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             children_start,
         ))
     }
@@ -2272,30 +2254,30 @@ where
         &mut self,
         semicolon_terminator: bool,
     ) -> Result<Option<SyntaxNode>, ParseError> {
-        if !self.allow(TokenKind::Where) {
+        if !self.allow(Token::Where) {
             return Ok(None);
         }
 
-        let start = self.previous_token.span.start();
+        let start = self.previous_span.start();
         let children_start = self.child_buffer.len();
 
-        while !self.allow(TokenKind::LeftCurlyBrace)
+        while !self.allow(Token::LeftCurlyBrace)
             || !semicolon_terminator
-            || !self.allow(TokenKind::RightCurlyBrace)
+            || !self.allow(Token::RightCurlyBrace)
         {
-            let predicate_start = self.current_token.span.start();
+            let predicate_start = self.current_span.start();
 
             let mut type_node = self.expect_path()?;
             type_node.kind = SyntaxKind::TypePath;
             let type_id = self.tree.add_node(type_node);
 
-            self.expect(TokenKind::Colon)?;
+            self.expect(Token::Colon)?;
 
             let bounds_node = self.parse_trait_bounds()?;
             let bounds_id = self.tree.add_node(bounds_node);
 
             let predicate_node = SyntaxKind::WherePredicate.with_binary_children(
-                Span::new(predicate_start, self.previous_token.span.end()),
+                Span::new(predicate_start, self.previous_span.end()),
                 type_id,
                 bounds_id,
             );
@@ -2303,7 +2285,7 @@ where
 
             self.child_buffer.push(predicate_id);
 
-            if !self.allow(TokenKind::Comma) {
+            if !self.allow(Token::Comma) {
                 break;
             }
         }
@@ -2311,35 +2293,35 @@ where
         Ok(Some(self.create_node(
             SyntaxKind::WhereClause,
             SyntaxFlags::default(),
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             children_start,
         )))
     }
 
     fn expect_impl_item(&mut self) -> Result<SyntaxNode, ParseError> {
-        match self.current_token.kind {
-            TokenKind::Fn => Ok(self.parse_prefix_fn_keyword()?),
-            TokenKind::Const => Ok(self.parse_prefix_const_keyword()?),
-            TokenKind::Type => Ok(self.parse_prefix_type_keyword()?),
-            TokenKind::Pub => {
+        match self.current_token {
+            Token::Fn => Ok(self.parse_prefix_fn_keyword()?),
+            Token::Const => Ok(self.parse_prefix_const_keyword()?),
+            Token::Type => Ok(self.parse_prefix_type_keyword()?),
+            Token::Pub => {
                 self.advance();
 
-                match self.current_token.kind {
-                    TokenKind::Fn => {
+                match self.current_token {
+                    Token::Fn => {
                         let mut node = self.parse_prefix_fn_keyword()?;
 
                         node.flags.set_flag(SyntaxFlags::PUBLIC);
 
                         Ok(node)
                     }
-                    TokenKind::Const => {
+                    Token::Const => {
                         let mut node = self.parse_prefix_const_keyword()?;
 
                         node.flags.set_flag(SyntaxFlags::PUBLIC);
 
                         Ok(node)
                     }
-                    TokenKind::Type => {
+                    Token::Type => {
                         let mut node = self.parse_prefix_type_keyword()?;
 
                         node.flags.set_flag(SyntaxFlags::PUBLIC);
@@ -2347,46 +2329,41 @@ where
                         Ok(node)
                     }
                     _ => Err(ParseError::ExpectedMultipleTokens {
-                        expected: &[TokenKind::Fn, TokenKind::Const, TokenKind::Type],
-                        found: self.current_token.kind,
+                        expected: &[Token::Fn, Token::Const, Token::Type],
+                        found: self.current_token,
                         position: self.current_position(),
                     }),
                 }
             }
             _ => Err(ParseError::ExpectedMultipleTokens {
-                expected: &[
-                    TokenKind::Fn,
-                    TokenKind::Const,
-                    TokenKind::Type,
-                    TokenKind::Pub,
-                ],
-                found: self.current_token.kind,
+                expected: &[Token::Fn, Token::Const, Token::Type, Token::Pub],
+                found: self.current_token,
                 position: self.current_position(),
             }),
         }
     }
 
     fn allow_type_arguments(&mut self) -> Result<Option<SyntaxNode>, ParseError> {
-        if !self.allow(TokenKind::Less) {
+        if !self.allow(Token::Less) {
             return Ok(None);
         }
 
-        let start = self.previous_token.span.start();
+        let start = self.previous_span.start();
         let children_start = self.child_buffer.len();
 
-        while !self.allow(TokenKind::Greater) {
+        while !self.allow(Token::Greater) {
             let type_argument_node = self.parse_type()?;
             let type_argument_id = self.tree.add_node(type_argument_node);
 
             self.child_buffer.push(type_argument_id);
 
-            match self.current_token.kind {
-                TokenKind::Comma => self.advance(),
-                TokenKind::Greater => {}
+            match self.current_token {
+                Token::Comma => self.advance(),
+                Token::Greater => {}
                 _ => {
                     return Err(ParseError::ExpectedMultipleTokens {
-                        expected: &[TokenKind::Comma, TokenKind::Greater],
-                        found: self.current_token.kind,
+                        expected: &[Token::Comma, Token::Greater],
+                        found: self.current_token,
                         position: self.current_position(),
                     });
                 }
@@ -2396,24 +2373,24 @@ where
         Ok(Some(self.create_node(
             SyntaxKind::TypeArguments,
             SyntaxFlags::default(),
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             children_start,
         )))
     }
 
     fn allow_named_field_expressions(&mut self) -> Result<Option<SyntaxNode>, ParseError> {
-        if !self.allow(TokenKind::LeftCurlyBrace) {
+        if !self.allow(Token::LeftCurlyBrace) {
             return Ok(None);
         }
 
-        let start = self.previous_token.span.start();
+        let start = self.previous_span.start();
         let children_start = self.child_buffer.len();
 
-        while !self.allow(TokenKind::RightCurlyBrace) {
+        while !self.allow(Token::RightCurlyBrace) {
             let field_path_node = self.expect_simple_path()?;
             let field_path_id = self.tree.add_node(field_path_node);
 
-            self.expect(TokenKind::Colon)?;
+            self.expect(Token::Colon)?;
 
             let field_expression_node = self.parse_expression()?;
             let field_expression_id = self.tree.add_node(field_expression_node);
@@ -2421,37 +2398,37 @@ where
             self.child_buffer.push(field_path_id);
             self.child_buffer.push(field_expression_id);
 
-            self.allow(TokenKind::Comma);
+            self.allow(Token::Comma);
         }
 
         Ok(Some(self.create_node(
             SyntaxKind::StructExpressionNamedFields,
             SyntaxFlags::default(),
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             children_start,
         )))
     }
 
     fn parse_trait_const_item(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
         let name_node = self.expect_simple_path()?;
         let name_id = self.tree.add_node(name_node);
 
-        self.expect(TokenKind::Colon)?;
+        self.expect(Token::Colon)?;
 
         let type_node = self.parse_type()?;
         let type_id = self.tree.add_node(type_node);
 
-        if self.allow(TokenKind::Equal) {
+        if self.allow(Token::Equal) {
             let expression_statement_node = self.pratt(Precedence::None)?;
 
             if expression_statement_node.kind != SyntaxKind::ExpressionStatement {
                 return Err(ParseError::ExpectedToken {
-                    expected: TokenKind::Semicolon,
-                    found: self.current_token.kind,
+                    expected: Token::Semicolon,
+                    found: self.current_token,
                     position: self.current_position(),
                 });
             }
@@ -2464,50 +2441,50 @@ where
                 children,
                 children_kind: SyntaxChildrenKind::Many,
                 flags: SyntaxFlags::default(),
-                span: Span::new(start, self.previous_token.span.end()),
+                span: Span::new(start, self.previous_span.end()),
             })
         } else {
-            self.expect(TokenKind::Semicolon)?;
+            self.expect(Token::Semicolon)?;
 
             Ok(SyntaxNode {
                 kind: SyntaxKind::ConstItem,
                 children: SyntaxChildren::from_ids(name_id, type_id),
                 children_kind: SyntaxChildrenKind::Binary,
                 flags: SyntaxFlags::default(),
-                span: Span::new(start, self.previous_token.span.end()),
+                span: Span::new(start, self.previous_span.end()),
             })
         }
     }
 
     fn parse_trait_type(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
         let name_node = self.expect_simple_path()?;
         let name_id = self.tree.add_node(name_node);
 
-        if self.allow(TokenKind::Equal) {
+        if self.allow(Token::Equal) {
             let aliased_type_node = self.parse_type()?;
             let aliased_type_id = self.tree.add_node(aliased_type_node);
 
-            self.expect(TokenKind::Semicolon)?;
+            self.expect(Token::Semicolon)?;
 
             Ok(SyntaxKind::TypeItem.with_binary_children(
-                Span::new(start, self.previous_token.span.end()),
+                Span::new(start, self.previous_span.end()),
                 name_id,
                 aliased_type_id,
             ))
         } else {
-            self.expect(TokenKind::Semicolon)?;
+            self.expect(Token::Semicolon)?;
 
             Ok(SyntaxKind::TypeItem
-                .with_single_child(Span::new(start, self.previous_token.span.end()), name_id))
+                .with_single_child(Span::new(start, self.previous_span.end()), name_id))
         }
     }
 
     fn parse_trait_function_item(&mut self) -> Result<SyntaxNode, ParseError> {
-        let start = self.current_token.span.start();
+        let start = self.current_span.start();
 
         self.advance();
 
@@ -2520,19 +2497,19 @@ where
 
         let flags = self.parse_function_signature(true)?;
 
-        if self.current_token.kind == TokenKind::LeftCurlyBrace {
+        if self.current_token == Token::LeftCurlyBrace {
             let body_node = self.parse_prefix_left_brace()?;
             let body_id = self.tree.add_node(body_node);
 
             self.child_buffer.push(body_id);
         } else {
-            self.expect(TokenKind::Semicolon)?;
+            self.expect(Token::Semicolon)?;
         }
 
         Ok(self.create_node(
             SyntaxKind::FunctionItem,
             flags,
-            Span::new(start, self.previous_token.span.end()),
+            Span::new(start, self.previous_span.end()),
             children_start,
         ))
     }

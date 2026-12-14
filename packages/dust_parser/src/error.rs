@@ -1,19 +1,19 @@
 use annotate_snippets::{AnnotationKind, Group, Level, Snippet};
 use dust_error::DustError;
-use dust_lexer::token::TokenKind;
+use dust_lexer::token::Token;
 use dust_source::{Position, SourceError, Sources};
 use dust_syntax::node::SyntaxKind;
 
 #[derive(Debug)]
 pub enum ParseError {
     ExpectedToken {
-        found: TokenKind,
-        expected: TokenKind,
+        found: Token,
+        expected: Token,
         position: Position,
     },
     ExpectedMultipleTokens {
-        found: TokenKind,
-        expected: &'static [TokenKind],
+        found: Token,
+        expected: &'static [Token],
         position: Position,
     },
     ExpectedItem {
@@ -28,7 +28,7 @@ pub enum ParseError {
         position: Position,
     },
     UnexpectedToken {
-        found: TokenKind,
+        found: Token,
         position: Position,
     },
     Source(SourceError),
