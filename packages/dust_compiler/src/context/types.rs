@@ -2,16 +2,14 @@
 use std::{
     cmp::Ordering,
     hash::{Hash, Hasher},
+    iter::Step,
     ops::Range,
 };
 
 use indexmap::{IndexSet, set::MutableValues};
 use smallvec::SmallVec;
 
-use crate::{
-    compiler::{context::declarations::DeclarationId, error::CompileError},
-    optimize_inline_capacity,
-};
+use crate::{context::declarations::DeclarationId, error::CompileError, optimize_inline_capacity};
 
 /// Collection that stores every type instance known to the `Compiler`.
 #[derive(Debug)]
@@ -92,12 +90,8 @@ impl Types {
         &self.types[id.0 as usize]
     }
 
-    pub fn resolve_type_inference(
-        &mut self,
-        id: TypeId,
-        resolved_id: TypeId,
-    ) -> Result<(), CompileError> {
-        let r#type = self.types.get_index_mut2(id.0 as usize);
+    pub fn resolve_type_inference(&mut self, inferred_id: TypeId, resolved_id: TypeId) {
+        let r#type = self.types.get_index_mut2(inferred_id.0 as usize);
 
         if let Some(Type::Inferred {
             resolved_id: resolved,
@@ -105,18 +99,10 @@ impl Types {
         }) = r#type
         {
             *resolved = Some(resolved_id);
-        } else {
-            return Err(CompileError::ExpectedInferredType(id));
         }
-
-        Ok(())
     }
 
-    pub fn constrain_inferred_type(
-        &mut self,
-        id: TypeId,
-        constraint: InferredTypeConstraint,
-    ) -> Result<(), CompileError> {
+    pub fn constrain_inferred_type(&mut self, id: TypeId, constraint: InferredTypeConstraint) {
         let r#type = self.types.get_index_mut2(id.0 as usize);
 
         if let Some(Type::Inferred {
@@ -125,11 +111,7 @@ impl Types {
         }) = r#type
         {
             *old_constraint = Some(constraint);
-        } else {
-            return Err(CompileError::ExpectedInferredType(id));
         }
-
-        Ok(())
     }
 
     pub fn resolve_type_arguments(
@@ -167,17 +149,18 @@ impl Types {
             return TypeMembers::default();
         }
 
-        TypeMembers { start, end }
+        TypeMembers {
+            start: TypeMemberIndex(start),
+            end: TypeMemberIndex(end),
+        }
     }
 
     pub fn get_type_members(&self, members: TypeMembers) -> &[TypeId] {
-        &self.members[members.as_usize_range()]
+        &self.members[members.start.0 as usize..members.end.0 as usize]
     }
 
-    pub fn get_type_member(&self, index: usize) -> Result<&TypeId, CompileError> {
-        self.members
-            .get(index)
-            .ok_or(CompileError::MissingTypeMember(index as u32))
+    pub fn get_type_member(&self, index: TypeMemberIndex) -> TypeId {
+        self.members[index.0 as usize]
     }
 
     pub fn create_inferred_type(&mut self, constraint: Option<InferredTypeConstraint>) -> TypeId {
@@ -414,7 +397,10 @@ pub enum Type {
 
 impl Type {
     pub const UNIT: Self = Type::Tuple {
-        element_types: TypeMembers { start: 0, end: 0 },
+        element_types: TypeMembers {
+            start: TypeMemberIndex(0),
+            end: TypeMemberIndex(0),
+        },
     };
 }
 
@@ -841,25 +827,50 @@ impl Hash for Type {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TypeMembers {
-    start: u32,
-    end: u32,
+    start: TypeMemberIndex,
+    end: TypeMemberIndex,
 }
 
 impl TypeMembers {
-    pub fn as_range(&self) -> Range<u32> {
+    pub fn as_range(&self) -> Range<TypeMemberIndex> {
         self.start..self.end
     }
 
-    pub fn as_usize_range(&self) -> Range<usize> {
-        self.start as usize..self.end as usize
-    }
-
     pub fn len(&self) -> u32 {
-        self.end - self.start
+        self.end.0 - self.start.0
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TypeMemberIndex(u32);
+
+impl Step for TypeMemberIndex {
+    fn steps_between(start: &Self, end: &Self) -> (usize, Option<usize>) {
+        u32::steps_between(&start.0, &end.0)
+    }
+
+    fn forward_checked(start: Self, count: usize) -> Option<Self> {
+        u32::forward_checked(start.0, count).map(TypeMemberIndex)
+    }
+
+    fn forward_overflowing(start: Self, count: usize) -> (Self, bool) {
+        let (result, overflow) = u32::forward_overflowing(start.0, count);
+
+        (TypeMemberIndex(result), overflow)
+    }
+
+    fn backward_checked(start: Self, count: usize) -> Option<Self> {
+        u32::backward_checked(start.0, count).map(TypeMemberIndex)
+    }
+
+    fn backward_overflowing(start: Self, count: usize) -> (Self, bool) {
+        let (result, overflow) = u32::backward_overflowing(start.0, count);
+
+        (TypeMemberIndex(result), overflow)
     }
 }
 
@@ -910,20 +921,29 @@ mod tests {
     fn algebraic(decl: u32, start: u32, end: u32) -> Type {
         Type::Algebraic {
             declaration_id: DeclarationId(decl),
-            type_arguments: TypeMembers { start, end },
+            type_arguments: TypeMembers {
+                start: TypeMemberIndex(start),
+                end: TypeMemberIndex(end),
+            },
         }
     }
 
     fn function(decl: u32, start: u32, end: u32) -> Type {
         Type::FunctionDefinition {
             declaration_id: DeclarationId(decl),
-            type_arguments: TypeMembers { start, end },
+            type_arguments: TypeMembers {
+                start: TypeMemberIndex(start),
+                end: TypeMemberIndex(end),
+            },
         }
     }
 
     fn closure(start: u32, end: u32, r#return: u32) -> Type {
         Type::Closure {
-            value_parameters: TypeMembers { start, end },
+            value_parameters: TypeMembers {
+                start: TypeMemberIndex(start),
+                end: TypeMemberIndex(end),
+            },
             return_type_id: TypeId(r#return),
         }
     }
@@ -934,11 +954,15 @@ mod tests {
         }
     }
 
-    fn inferred(id: u32, resolved: Option<TypeId>) -> Type {
+    fn inferred(
+        id: u32,
+        constraint: Option<InferredTypeConstraint>,
+        resolved_id: Option<TypeId>,
+    ) -> Type {
         Type::Inferred {
             inferred_id: InferredTypeId(id),
-            constraint: None,
-            resolved_id: resolved,
+            constraint,
+            resolved_id,
         }
     }
 
@@ -976,8 +1000,16 @@ mod tests {
             (closure(1, 0, 1), closure(1, 1, 2), false),
             (generic(1), generic(1), true),
             (generic(1), generic(2), false),
-            (inferred(0, None), inferred(0, Some(TypeId::BOOLEAN)), true),
-            (inferred(0, None), inferred(1, None), false),
+            (
+                inferred(0, None, None),
+                inferred(
+                    0,
+                    Some(InferredTypeConstraint::Integer),
+                    Some(TypeId::BOOLEAN),
+                ),
+                true,
+            ),
+            (inferred(0, None, None), inferred(1, None, None), false),
             (Type::Never, Type::Never, true),
         ];
 
@@ -1009,7 +1041,14 @@ mod tests {
             (algebraic(1, 0, 1), algebraic(1, 5, 9)),
             (function(1, 0, 1), function(1, 5, 9)),
             (closure(1, 0, 1), closure(1, 5, 9)),
-            (inferred(0, None), inferred(0, Some(TypeId::BOOLEAN))),
+            (
+                inferred(0, None, None),
+                inferred(
+                    0,
+                    Some(InferredTypeConstraint::Float),
+                    Some(TypeId::BOOLEAN),
+                ),
+            ),
         ];
 
         for (a, b) in cases {

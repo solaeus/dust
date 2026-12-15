@@ -7,10 +7,8 @@ use rustc_hash::FxBuildHasher;
 use smallvec::SmallVec;
 
 use crate::{
-    compiler::{
-        context::{TypeId, scopes::ScopeId, symbols::SymbolId, types::TypeMembers},
-        error::CompileError,
-    },
+    context::{TypeId, scopes::ScopeId, symbols::SymbolId, types::TypeMembers},
+    error::CompileError,
     instruction::NativeFunction,
     optimize_inline_capacity,
 };
@@ -264,7 +262,6 @@ pub enum Definition {
     ///
     /// `T` in `fn foo<T>(x: T) -> T { ... }`
     TypeParameter {
-        is_self: bool,
         bounds: Option<ScopeId>,
     },
 

@@ -12,21 +12,19 @@ use rustc_hash::FxBuildHasher;
 use smallvec::{SmallVec, smallvec};
 
 use crate::{
-    compiler::{
-        context::{
-            core::add_core,
-            declarations::{Declaration, DeclarationId, Declarations, Definition, VariantKind},
-            scopes::{Barrier, BarrierTracker, ScopeId, Scopes},
-            symbols::{SymbolId, Symbols},
-            types::{
-                FloatType, InferredTypeConstraint, SignedIntegerType, Type, TypeId, TypeMembers,
-                Types, UnsignedIntegerType,
-            },
-        },
-        error::CompileError,
-    },
     constants::value::ConstantValue,
+    context::{
+        core::add_core,
+        declarations::{Declaration, DeclarationId, Declarations, Definition, VariantKind},
+        scopes::{Barrier, BarrierTracker, ScopeId, Scopes},
+        symbols::{SymbolId, Symbols},
+        types::{
+            FloatType, InferredTypeConstraint, SignedIntegerType, Type, TypeId, TypeMembers, Types,
+            UnsignedIntegerType,
+        },
+    },
     dust_type::{DustEnumType, DustFunctionType, DustStructType, DustStructTypeFields, DustType},
+    error::CompileError,
     instruction::OperandType,
 };
 
@@ -98,7 +96,7 @@ impl Context {
                 syntax_id: ids.1,
             })?;
 
-        self.get_inferred_type_id(raw_type_id)
+        Ok(self.infer_type(raw_type_id))
     }
 
     pub fn add_scoped_declaration(
@@ -248,7 +246,7 @@ impl Context {
                         .insert(parameter_declaration_id, argument_type_id);
                 }
 
-                self.get_inferred_type_id(return_type_id)?
+                self.infer_type(return_type_id)
             }
             Definition::Variant {
                 enum_declaration_id,
@@ -267,7 +265,7 @@ impl Context {
         };
 
         for type_id in value_parameter_type_ids.iter_mut() {
-            *type_id = self.get_inferred_type_id(*type_id)?;
+            *type_id = self.infer_type(*type_id);
         }
 
         Ok((value_parameter_type_ids, return_type_id))
@@ -591,7 +589,7 @@ impl Context {
         }
     }
 
-    fn follow_type_substitutions(&self, id: TypeId) -> (TypeId, Type) {
+    fn get_resolved_type(&self, id: TypeId) -> (TypeId, Type) {
         let mut current_id = id;
 
         loop {
@@ -618,55 +616,48 @@ impl Context {
         }
     }
 
-    pub fn get_inferred_type_id(&mut self, type_id: TypeId) -> Result<TypeId, CompileError> {
-        let (type_id, r#type) = self.get_normalized_type(type_id)?;
+    pub fn infer_type(&mut self, type_id: TypeId) -> TypeId {
+        let (type_id, r#type) = self.get_normalized_type(type_id);
 
-        match r#type {
-            Type::Inferred {
-                constraint: Some(constraint),
-                resolved_id: None,
-                ..
-            } => {
-                let resolved_type_id = match constraint {
-                    InferredTypeConstraint::Integer => TypeId::I_32,
-                    InferredTypeConstraint::Float => TypeId::F_64,
-                };
+        if let Type::Inferred {
+            constraint: Some(constraint),
+            resolved_id: None,
+            ..
+        } = r#type
+        {
+            let resolved_type_id = match constraint {
+                InferredTypeConstraint::Integer => TypeId::I_32,
+                InferredTypeConstraint::Float => TypeId::F_64,
+            };
 
-                self.types
-                    .resolve_type_inference(type_id, resolved_type_id)?;
+            self.types.resolve_type_inference(type_id, resolved_type_id);
 
-                Ok(resolved_type_id)
-            }
-            _ => Ok(type_id),
+            resolved_type_id
+        } else {
+            type_id
         }
     }
 
-    pub fn get_normalized_type(&mut self, type_id: TypeId) -> Result<(TypeId, Type), CompileError> {
-        let mut current_id = type_id;
+    pub fn get_normalized_type(&mut self, type_id: TypeId) -> (TypeId, Type) {
+        let (mut current_id, mut current_type) = self.get_resolved_type(type_id);
 
-        loop {
-            let (followed_id, followed_type) = self.follow_type_substitutions(current_id);
-            let Type::Projection {
+        while let Type::Projection {
+            base_type_id,
+            trait_declaration_id,
+            trait_type_arguments,
+            associated_declaration_id,
+        } = current_type
+            && let Some(projected_id) = self.get_projected_type(
                 base_type_id,
                 trait_declaration_id,
                 trait_type_arguments,
                 associated_declaration_id,
-            } = followed_type
-            else {
-                return Ok((followed_id, followed_type));
-            };
-            let Some(normalized_id) = self.normalize_projection(
-                base_type_id,
-                trait_declaration_id,
-                trait_type_arguments,
-                associated_declaration_id,
-            )?
-            else {
-                return Ok((followed_id, followed_type));
-            };
-
-            current_id = normalized_id;
+            )
+        {
+            (current_id, current_type) = self.get_resolved_type(projected_id);
         }
+
+        (current_id, current_type)
     }
 
     pub fn get_operand_types(
@@ -760,12 +751,11 @@ impl Context {
                             .unwrap_or_default();
                         let type_parameter_argument_pairs = type_param_entries
                             .iter()
-                            .zip(type_arguments.as_usize_range())
+                            .zip(type_arguments.as_range())
                             .filter_map(|(parameter_declaration_id, argument_index)| {
-                                let argument_type_id =
-                                    self.types.get_type_member(argument_index).ok()?;
+                                let argument_type_id = self.types.get_type_member(argument_index);
 
-                                Some((parameter_declaration_id, *argument_type_id))
+                                Some((parameter_declaration_id, argument_type_id))
                             });
 
                         let variant_entries = self.scopes.get_members(*variants);
@@ -888,12 +878,11 @@ impl Context {
 
                         let type_parameter_argument_pairs = type_paramter_declaration_ids
                             .iter()
-                            .zip(type_arguments.as_usize_range())
+                            .zip(type_arguments.as_range())
                             .filter_map(|(parameter_declaration_id, argument_index)| {
-                                let argument_type_id =
-                                    self.types.get_type_member(argument_index).ok()?;
+                                let argument_type_id = self.types.get_type_member(argument_index);
 
-                                Some((parameter_declaration_id, *argument_type_id))
+                                Some((parameter_declaration_id, argument_type_id))
                             });
 
                         let field_entries = (*fields)
@@ -988,42 +977,43 @@ impl Context {
         }
     }
 
-    fn normalize_projection(
+    /// Determines a type whose definition depends on a trait implementation.
+    fn get_projected_type(
         &mut self,
         base_type_id: TypeId,
         trait_declaration_id: DeclarationId,
         trait_type_arguments: TypeMembers,
         associated_declaration_id: DeclarationId,
-    ) -> Result<Option<TypeId>, CompileError> {
+    ) -> Option<TypeId> {
         fn type_members_equal(
-            context: &mut Context,
             left: TypeMembers,
             right: TypeMembers,
-        ) -> Result<bool, CompileError> {
-            let left_member_indices = left.as_usize_range();
-            let right_member_indices = right.as_usize_range();
-
-            if left_member_indices.len() != right_member_indices.len() {
-                return Ok(false);
+            context: &mut Context,
+        ) -> bool {
+            if left.len() != right.len() {
+                return false;
             }
 
-            for (left_member_index, right_member_index) in
-                left_member_indices.into_iter().zip(right_member_indices)
-            {
-                let left_id = *context.types.get_type_member(left_member_index)?;
-                let right_id = *context.types.get_type_member(right_member_index)?;
+            let left_members = left.as_range();
+            let right_members = right.as_range();
 
-                if context.get_inferred_type_id(left_id)?
-                    != context.get_inferred_type_id(right_id)?
-                {
-                    return Ok(false);
+            for (left_member, right_member) in left_members.into_iter().zip(right_members) {
+                let left_id = context.types.get_type_member(left_member);
+                let right_id = context.types.get_type_member(right_member);
+
+                if left_id == right_id {
+                    continue;
+                }
+
+                if context.infer_type(left_id) != context.infer_type(right_id) {
+                    return false;
                 }
             }
 
-            Ok(true)
+            true
         }
 
-        let (base_id, base_type) = self.follow_type_substitutions(base_type_id);
+        let (base_id, base_type) = self.get_resolved_type(base_type_id);
         let base_declaration_id = match base_type {
             Type::Algebraic { declaration_id, .. } => declaration_id,
             Type::Projection {
@@ -1032,27 +1022,27 @@ impl Context {
                 trait_type_arguments,
                 associated_declaration_id,
             } => {
-                if let Some(inner_normalized_id) = self.normalize_projection(
+                if let Some(inner_normalized_id) = self.get_projected_type(
                     base_type_id,
                     trait_declaration_id,
                     trait_type_arguments,
                     associated_declaration_id,
-                )? {
-                    return self.normalize_projection(
+                ) {
+                    return self.get_projected_type(
                         inner_normalized_id,
                         trait_declaration_id,
                         trait_type_arguments,
                         associated_declaration_id,
                     );
                 } else {
-                    return Ok(None);
+                    return None;
                 }
             }
-            _ => return Ok(None),
+            _ => return None,
         };
 
         let Some(impl_ids) = self.implementations.get(&base_declaration_id).cloned() else {
-            return Ok(None);
+            return None;
         };
 
         let associated_symbol_id = self
@@ -1083,7 +1073,7 @@ impl Context {
                 continue;
             }
 
-            if !type_members_equal(self, trait_type_arguments, impl_trait_type_arguments)? {
+            if !type_members_equal(trait_type_arguments, impl_trait_type_arguments, self) {
                 continue;
             }
 
@@ -1098,46 +1088,12 @@ impl Context {
                     aliased_type_id, ..
                 } = associated_impl_declaration.definition
                 {
-                    let self_parameter_id = impl_type_parameters.and_then(|tp_scope| {
-                        for &member_id in self.scopes.get_members(tp_scope) {
-                            let decl = self.declarations.get_declaration(member_id);
-                            if matches!(
-                                decl.definition,
-                                Definition::TypeParameter { is_self: true, .. }
-                            ) {
-                                return Some(member_id);
-                            }
-                        }
-                        None
-                    });
-
-                    let old_self_mapping = self_parameter_id.and_then(|id| {
-                        let old = self.type_parameter_map.get(&id).copied();
-
-                        self.type_parameter_map.insert(id, base_id);
-
-                        old
-                    });
-
-                    let resolved = self.get_inferred_type_id(aliased_type_id);
-
-                    if let Some(id) = self_parameter_id {
-                        match old_self_mapping {
-                            Some(old) => {
-                                self.type_parameter_map.insert(id, old);
-                            }
-                            None => {
-                                self.type_parameter_map.remove(&id);
-                            }
-                        }
-                    }
-
-                    return resolved.map(Some);
+                    return Some(aliased_type_id);
                 }
             }
         }
 
-        Ok(None)
+        None
     }
 
     fn add_external_type(&mut self, new_type: &DustType, scope_id: ScopeId) -> TypeId {
@@ -1452,12 +1408,12 @@ impl Context {
                         let type_parameter_map: SmallVec<[(DeclarationId, TypeId); 4]> =
                             type_parameter_entries
                                 .iter()
-                                .zip(type_arguments.as_usize_range())
+                                .zip(type_arguments.as_range())
                                 .filter_map(|(parameter_declaration_id, argument_index)| {
                                     let argument_type_id =
-                                        self.types.get_type_member(argument_index).ok()?;
+                                        self.types.get_type_member(argument_index);
 
-                                    Some((*parameter_declaration_id, *argument_type_id))
+                                    Some((*parameter_declaration_id, argument_type_id))
                                 })
                                 .collect();
 
@@ -1571,12 +1527,12 @@ impl Context {
                         let type_parameter_map: SmallVec<[(DeclarationId, TypeId); 4]> =
                             type_parameter_entries
                                 .iter()
-                                .zip(type_arguments.as_usize_range())
+                                .zip(type_arguments.as_range())
                                 .filter_map(|(parameter_declaration_id, argument_index)| {
                                     let argument_type_id =
-                                        self.types.get_type_member(argument_index).ok()?;
+                                        self.types.get_type_member(argument_index);
 
-                                    Some((*parameter_declaration_id, *argument_type_id))
+                                    Some((*parameter_declaration_id, argument_type_id))
                                 })
                                 .collect();
 
@@ -1752,8 +1708,8 @@ impl Context {
         &'a self,
         type_members: TypeMembers,
     ) -> impl Iterator<Item = Result<DustType, CompileError>> + 'a {
-        type_members.as_usize_range().map(move |index| {
-            let type_id = *self.types.get_type_member(index)?;
+        type_members.as_range().map(move |index| {
+            let type_id = self.types.get_type_member(index);
 
             self.get_external_type(type_id)
         })

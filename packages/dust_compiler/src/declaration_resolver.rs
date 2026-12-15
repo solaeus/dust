@@ -1,6 +1,11 @@
-use std::{mem::replace, path::Path};
+use std::{
+    fs::File,
+    io::{self, Read},
+    mem::replace,
+    path::{Path, PathBuf},
+};
 
-use dust_source::{Position, Source, SourceId, Sources};
+use dust_source::{Position, Source, SourceFile, SourceId};
 use dust_syntax::{
     components::{
         ArrayExpression, ArrayRepeatExpression, ArrayType, AssignmentExpression, BlockExpression,
@@ -18,27 +23,23 @@ use dust_syntax::{
 };
 
 use crate::{
-    compiler::{
-        context::{
-            Context,
-            declarations::{DeclarationId, Definition, FunctionKind, ModuleKind, VariantKind},
-            scopes::{Barrier, ScopeId},
-            types::{Type, TypeId, TypeMembers},
-        },
-        error::CompileError,
-        value_creation::create_usize_from_decimal,
+    context::{
+        Context,
+        declarations::{DeclarationId, Definition, FunctionKind, ModuleKind, VariantKind},
+        scopes::{Barrier, ScopeId},
+        types::{Type, TypeId, TypeMembers},
     },
-    error::ErrorKind,
+    diagnostic::{Diagnostic, emitter::DiagnosticEmitter},
+    error::CompileError,
+    value_parsers::parse_usize,
 };
 
-pub struct DeclarationResolver<'a, 'src> {
+pub struct DeclarationResolver<'a> {
     source_id: SourceId,
 
-    source: &'a mut Sources<'src>,
+    source: &'a mut Source<'a>,
 
     context: &'a mut Context,
-
-    errors: &'a mut Vec<ErrorKind>,
 
     forward_references: &'a mut Vec<DeclarationId>,
 
@@ -47,38 +48,37 @@ pub struct DeclarationResolver<'a, 'src> {
     current_scope_id: ScopeId,
 
     outer: OuterDeclaration,
+
+    diagnostics: &'a mut DiagnosticEmitter,
 }
 
-impl<'a, 'src> DeclarationResolver<'a, 'src> {
+impl<'a> DeclarationResolver<'a> {
     pub fn new(
         source_id: SourceId,
-        source: &'a mut Sources<'src>,
+        source: &'a mut Source<'a>,
         context: &'a mut Context,
         forward_references: &'a mut Vec<DeclarationId>,
         worklist: &'a mut Vec<FileModule>,
-        errors: &'a mut Vec<ErrorKind>,
         starting_scope_id: ScopeId,
+        diagnostics: &'a mut DiagnosticEmitter,
     ) -> Self {
         Self {
             source_id,
             source,
             context,
             worklist,
-            errors,
             forward_references,
             current_scope_id: starting_scope_id,
             outer: OuterDeclaration::Other,
+            diagnostics,
         }
     }
 
-    pub fn visit_root(mut self, reader: SyntaxReader) -> Result<(), ErrorKind> {
+    pub fn visit_root(mut self, reader: SyntaxReader) -> Result<(), CompileError> {
         let Root { items } = reader.as_component()?;
 
         for item in items.children() {
-            match self.visit_item(item) {
-                Ok(_) => {}
-                Err(error) => self.errors.push(ErrorKind::Compile(error)),
-            }
+            self.visit_item(item)?;
         }
 
         Ok(())
@@ -96,12 +96,28 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
             .context
             .scopes
             .exit_scope(self.current_scope_id)
-            .unwrap_or_else(|| {
-                self.errors
-                    .push(ErrorKind::Compile(CompileError::ScopeStackUnderflow));
+            .unwrap_or(self.current_scope_id);
+    }
 
-                self.current_scope_id
-            });
+    fn read_file(path: PathBuf) -> Result<SourceFile<'a>, Diagnostic> {
+        fn map_error(error: io::Error) -> Diagnostic {
+            Diagnostic::CannotOpenFile {
+                io_error: error.kind(),
+            }
+        }
+
+        let path = path.canonicalize().map_err(map_error)?;
+        let metadata = path.metadata().map_err(map_error)?;
+        let mut content = Vec::with_capacity(metadata.len() as usize);
+
+        File::options()
+            .read(true)
+            .open(&path)
+            .map_err(map_error)?
+            .read_to_end(&mut content)
+            .map_err(map_error)?;
+
+        Ok(SourceFile::file(path, content))
     }
 
     fn visit_item(&mut self, reader: SyntaxReader) -> Result<(), CompileError> {
@@ -142,10 +158,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
             let inner_scope_id = self.current_scope_id;
 
             for child in module_body.children() {
-                match self.visit_item(child) {
-                    Ok(()) => {}
-                    Err(error) => self.errors.push(ErrorKind::Compile(error)),
-                }
+                self.visit_item(child)?;
             }
 
             self.exit_scope();
@@ -158,7 +171,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                 },
             );
         } else {
-            let current_path = self.source.get_code(self.source_id).path_or_name();
+            let current_path = self.source.get_file(self.source_id).path_or_name();
             let current_path = Path::new(current_path.as_ref());
             let module_path_base =
                 current_path
@@ -168,8 +181,15 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                         position: name.position(),
                     })?;
             let module_path = module_path_base.join(module_name_str);
-            let module_file = Source::file(module_path)?;
-            let module_source_id = self.source.add_code(module_file);
+            let module_file = match Self::read_file(module_path) {
+                Ok(content) => content,
+                Err(diagnostic) => {
+                    self.diagnostics.emit(diagnostic, self.context);
+
+                    return Ok(());
+                }
+            };
+            let module_source_id = self.source.add_file(module_file);
 
             self.worklist.push(FileModule {
                 module_source_id,
@@ -185,7 +205,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
     fn visit_use_item(&mut self, reader: SyntaxReader) -> Result<(), CompileError> {
         let UseItem { public, path } = reader.as_component()?;
 
-        let file = self.source.get_code(path.source_id());
+        let file = self.source.get_file(path.source_id());
         let mut path_segments = path.children();
 
         let first_segment = path_segments.next().ok_or(CompileError::ExpectedSyntax {
@@ -349,10 +369,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
         if let Some(body) = body {
             for child in body.children() {
                 if child.node.kind.is_statement() {
-                    match self.visit_statement(child) {
-                        Ok(_) => {}
-                        Err(error) => self.errors.push(ErrorKind::Compile(error)),
-                    }
+                    self.visit_statement(child)?;
                 } else {
                     self.visit_expression(child)?;
                 }
@@ -560,7 +577,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
             let type_parameter_name_str = self.source.get_content(name.position())?;
             let type_parameter_symbol_id = self.context.symbols.add_symbol(type_parameter_name_str);
 
-            let bounds_scope_id = if let Some(bounds_reader) = bounds {
+            let bounds = if let Some(bounds_reader) = bounds {
                 self.enter_scope(Barrier::Members);
 
                 for bound in bounds_reader.children() {
@@ -583,7 +600,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                 type_parameter_symbol_id,
                 Definition::TypeParameter {
                     is_self: false,
-                    bounds: bounds_scope_id,
+                    bounds,
                 },
                 Some((type_parameter.position(), type_parameter.id)),
                 self.current_scope_id,
@@ -1419,10 +1436,7 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
 
         for child in children {
             if child.node.kind.is_statement() {
-                match self.visit_statement(child) {
-                    Ok(_) => {}
-                    Err(error) => self.errors.push(ErrorKind::Compile(error)),
-                }
+                self.visit_statement(child)?;
             } else {
                 self.visit_expression(child)?;
             }
@@ -1598,9 +1612,9 @@ impl<'a, 'src> DeclarationResolver<'a, 'src> {
                 let element_type_id = self.visit_type(element_type)?;
                 let length_bytes = self
                     .source
-                    .get_code(length.source_id())
+                    .get_file(length.source_id())
                     .get_bytes(length.node.span)?;
-                let length = create_usize_from_decimal(length_bytes, length)?;
+                let length = parse_usize(length_bytes, length)?;
 
                 Ok(self.context.types.add_type(Type::Array {
                     element_type_id,

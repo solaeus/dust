@@ -2,7 +2,7 @@ use std::{fmt::Write, hint::black_box, sync::Arc};
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use dust_compiler::{compiler::Compiler, dust_value::DustValue, program::Program};
-use dust_source::{Source, Sources};
+use dust_source::{Source, SourceFile};
 use dust_vm::{Vm, VmConfig};
 
 const SIEVE_COUNT: usize = 500;
@@ -80,11 +80,11 @@ fn vm_bench(program: Arc<Program>) {
 fn criterion_benchmark(c: &mut Criterion) {
     let mut group = c.benchmark_group("vm");
 
-    let mut source = Sources::new("bench".to_string());
+    let mut source = Source::new("bench".to_string());
     let content = create_source();
     let name = format!("{SIEVE_COUNT}_sieves.ds");
 
-    source.add_code(Source::validated(&name, &content));
+    source.add_file(SourceFile::validated(&name, &content));
 
     let compiler = Compiler::new(source);
     let program = compiler.compile().unwrap();

@@ -1,4 +1,4 @@
-use crate::compiler::context::declarations::{DeclarationId, Definition};
+use crate::context::declarations::{DeclarationId, Definition};
 
 #[derive(Debug, Default)]
 pub struct Scopes {

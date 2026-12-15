@@ -78,13 +78,6 @@ impl<'a> SyntaxReader<'a> {
         Ok((left_child, right_child))
     }
 
-    pub fn children(self) -> SyntaxIterator<'a> {
-        SyntaxIterator {
-            parent: self,
-            current_index: 0,
-        }
-    }
-
     pub fn last_child(&self) -> Result<Option<Self>, SyntaxError> {
         if !self.has_children() {
             return Ok(None);
@@ -94,17 +87,27 @@ impl<'a> SyntaxReader<'a> {
             SyntaxChildrenKind::None => Ok(None),
             SyntaxChildrenKind::Single => {
                 let id = self.node.children.left_id();
+
                 self.tree.read_node(id).map(Some)
             }
             SyntaxChildrenKind::Binary => {
                 let id = self.node.children.right_id();
+
                 self.tree.read_node(id).map(Some)
             }
             SyntaxChildrenKind::Many => {
                 let last_index = self.node.children.right as usize - 1;
                 let id = self.tree.children[last_index];
+
                 self.tree.read_node(id).map(Some)
             }
+        }
+    }
+
+    pub fn children(self) -> SyntaxIterator<'a> {
+        SyntaxIterator {
+            parent: self,
+            current_index: 0,
         }
     }
 
@@ -215,6 +218,7 @@ impl<'a> Iterator for SyntaxIterator<'a> {
             _ => return None,
         };
         let node = self.parent.tree.nodes[id.0 as usize];
+
         self.current_index += 1;
 
         Some(SyntaxReader::new(id, node, self.parent.tree))
@@ -225,38 +229,6 @@ impl<'a> Iterator for SyntaxIterator<'a> {
         let remaining = start_length.saturating_sub(self.current_index);
 
         (remaining, Some(remaining))
-    }
-}
-
-impl DoubleEndedIterator for SyntaxIterator<'_> {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        let child_id = match self.parent.node.children_kind {
-            SyntaxChildrenKind::Single if self.current_index == 0 => {
-                let child_id = self.parent.node.children.left_id();
-                self.current_index += 1;
-
-                child_id
-            }
-            SyntaxChildrenKind::Binary if self.current_index < 2 => {
-                let child_id = if self.current_index == 0 {
-                    self.parent.node.children.left_id()
-                } else {
-                    self.parent.node.children.right_id()
-                };
-                self.current_index += 1;
-
-                child_id
-            }
-            SyntaxChildrenKind::Many if self.current_index < self.parent.child_count() => {
-                let child_index = self.parent.node.children.right as usize - self.current_index - 1;
-                self.current_index += 1;
-
-                self.parent.tree.children[child_index]
-            }
-            _ => return None,
-        };
-
-        self.parent.tree.read_node(child_id).ok()
     }
 }
 
@@ -294,6 +266,7 @@ impl<'a> Iterator for SyntaxPairIterator<'a> {
         };
         let left_node = self.parent.tree.nodes[left_id.0 as usize];
         let right_node = self.parent.tree.nodes[right_id.0 as usize];
+
         self.current_index += 2;
 
         Some((
@@ -311,38 +284,3 @@ impl<'a> Iterator for SyntaxPairIterator<'a> {
 }
 
 impl ExactSizeIterator for SyntaxPairIterator<'_> {}
-
-#[cfg(test)]
-#[expect(clippy::disallowed_macros, clippy::disallowed_methods)]
-mod tests {
-    use dust_parser::parse;
-
-    #[test]
-    fn double_ended_iterator() {
-        let (syntax_tree, errors) = parse(
-            "fn main() -> i32 { 1 + 2 * 3 } fn foo() -> i32 { 4 - 5 / 6 } fn bar() -> i32 { 7 % 8 }",
-        );
-
-        assert!(errors.is_empty());
-
-        let root = syntax_tree.read_root().unwrap();
-        let mut forward_tree = root.children().collect::<Vec<_>>().into_iter();
-        let mut backward_tree = root.children().rev().collect::<Vec<_>>().into_iter();
-
-        assert_eq!(forward_tree.len(), backward_tree.len());
-
-        loop {
-            let forward = forward_tree.next();
-            let backward = backward_tree.next_back();
-
-            match (forward, backward) {
-                (Some(forward), Some(backward)) => {
-                    assert_eq!(forward.id, backward.id);
-                    assert_eq!(forward.node.kind, backward.node.kind);
-                }
-                (None, None) => break,
-                _ => panic!(),
-            }
-        }
-    }
-}

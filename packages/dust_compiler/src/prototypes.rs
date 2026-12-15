@@ -5,7 +5,7 @@ use rustc_hash::FxBuildHasher;
 use smallvec::SmallVec;
 
 use crate::{
-    compiler::context::{declarations::DeclarationId, types::TypeId},
+    context::{declarations::DeclarationId, types::TypeId},
     prototype::Prototype,
 };
 
@@ -38,9 +38,7 @@ impl Prototypes {
     }
 
     pub fn set_main_prototype(&mut self, prototype: Prototype) {
-        let id = PrototypeId::MAIN;
-
-        debug_assert_eq!(self.prototypes[id.index as usize], Prototype::placeholder());
+        debug_assert_eq!(self.prototypes[0], Prototype::placeholder());
 
         self.prototypes[0] = prototype;
     }

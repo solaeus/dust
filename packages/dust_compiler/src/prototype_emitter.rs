@@ -1,6 +1,6 @@
 use std::{collections::HashMap, mem::take, range::Range};
 
-use dust_source::{SourceId, Sources};
+use dust_source::{Source, SourceId};
 use dust_syntax::{
     Syntax,
     components::{
@@ -19,36 +19,30 @@ use smallvec::{SmallVec, smallvec};
 use tracing::{error, trace};
 
 use crate::{
-    compiler::{
-        context::{
-            Context,
-            declarations::{DeclarationId, Definition},
-            types::{
-                FloatType, InferredTypeConstraint, SignedIntegerType, Type, TypeId,
-                UnsignedIntegerType,
-            },
-        },
-        error::CompileError,
-        prototypes::{PrototypeId, Prototypes},
-        value_creation::{
-            create_char, create_f32_from_decimal, create_f64_from_decimal, create_i8_from_decimal,
-            create_i16_from_decimal, create_i32_from_decimal, create_i64_from_decimal,
-            create_i128_from_decimal, create_u8_from_decimal, create_u8_from_hexadecimal,
-            create_u16_from_decimal, create_u32_from_decimal, create_u64_from_decimal,
-            create_u128_from_decimal, create_usize_from_decimal,
+    constants::{ConstantsBuilder, value::ConstantValue},
+    context::{
+        Context,
+        declarations::{DeclarationId, Definition},
+        types::{
+            FloatType, InferredTypeConstraint, SignedIntegerType, Type, TypeId, UnsignedIntegerType,
         },
     },
-    constants::{ConstantsBuilder, value::ConstantValue},
+    error::CompileError,
     instruction::{
         Address, Drop, Instruction, Memory, Move, NativeFunction, OperandType, Operation, Test,
     },
     optimize_inline_capacity,
     prototype::Prototype,
+    prototypes::{PrototypeId, Prototypes},
+    value_parsers::{
+        parse_f32, parse_f64, parse_i8, parse_i16, parse_i32, parse_i64, parse_i128, parse_u8,
+        parse_u16, parse_u32, parse_u64, parse_u128, parse_usize,
+    },
 };
 
 #[derive(Debug)]
 pub struct PrototypeEmitter<'a> {
-    source: &'a Sources<'a>,
+    source: &'a Source<'a>,
 
     syntax: &'a Syntax,
 
@@ -96,14 +90,14 @@ impl<'a> PrototypeEmitter<'a> {
         value_parameters: Option<SyntaxReader>,
         source_id: SourceId,
         (source, syntax, constants, context, prototypes): (
-            &'a Sources,
+            &'a Source,
             &'a Syntax,
             &'a mut ConstantsBuilder,
             &'a mut Context,
             &'a mut Prototypes,
         ),
     ) -> Result<Self, CompileError> {
-        let return_type_id = context.get_inferred_type_id(return_type_id)?;
+        let return_type_id = context.infer_type(return_type_id)?;
         let return_operand_types = context.get_operand_types(return_type_id)?;
         let return_register_count = return_operand_types
             .iter()
@@ -150,9 +144,8 @@ impl<'a> PrototypeEmitter<'a> {
                         let self_type_id = prototype_emitter
                             .context
                             .get_type_binding(&(self_node.source_id(), self_node.id))?;
-                        let concrete_self_type_id = prototype_emitter
-                            .context
-                            .get_inferred_type_id(self_type_id)?;
+                        let concrete_self_type_id =
+                            prototype_emitter.context.infer_type(self_type_id)?;
                         let self_registers = prototype_emitter
                             .claim_registers(concrete_self_type_id, ClaimKind::Reserved)?;
 
@@ -169,8 +162,7 @@ impl<'a> PrototypeEmitter<'a> {
                         let Definition::Local { type_id, .. } = declaration.definition else {
                             return Err(CompileError::ExpectedLocalDefinition(declaration_id));
                         };
-                        let concrete_type_id =
-                            prototype_emitter.context.get_inferred_type_id(type_id)?;
+                        let concrete_type_id = prototype_emitter.context.infer_type(type_id)?;
                         let allocation = prototype_emitter
                             .claim_registers(concrete_type_id, ClaimKind::Reserved)?;
 
@@ -499,7 +491,7 @@ impl<'a> PrototypeEmitter<'a> {
             Type::Float(FloatType::F64) => OperandType::F_64,
             Type::Character => OperandType::CHARACTER,
             Type::Tuple { element_types } => {
-                for index in element_types.as_usize_range() {
+                for index in element_types.as_range() {
                     let element_type = *self.context.types.get_type_member(index)?;
 
                     self.collect_registers(element_type, kind, registers)?;
@@ -1451,9 +1443,9 @@ impl<'a> PrototypeEmitter<'a> {
 
         let bytes = &self
             .source
-            .get_code(syntax.source_id())
+            .get_file(syntax.source_id())
             .get_bytes(syntax.node.span)?[2..];
-        let byte = create_u8_from_hexadecimal(bytes, syntax)?;
+        let byte = parse_u8(bytes, syntax)?;
 
         self.create_emission_from_value(ConstantValue::U8(byte), target)
     }
@@ -1464,9 +1456,27 @@ impl<'a> PrototypeEmitter<'a> {
         target: ExpressionTarget,
     ) -> Result<Emission, CompileError> {
         trace!("Visiting character expression");
+        let source_bytes = self
+            .source
+            .get_content(syntax.position().shrink(1))?
+            .as_bytes();
+        let character = if source_bytes[0] < 128 {
+            char::from_u32(source_bytes[0] as u32)
+        } else {
+            let width = source_bytes.len();
+            let mut bytes = 0;
 
-        let text = self.source.get_content(syntax.position().shrink(1))?;
-        let character = create_char(text)?;
+            for index in 0..width {
+                let byte = source_bytes[index];
+                let shift = (width - index - 1) * 6;
+                let mask = if index == 0 { 0x1F } else { 0x3F };
+
+                bytes |= ((byte & mask) as u32) << shift;
+            }
+
+            char::from_u32(bytes)
+        }
+        .unwrap_or('�');
 
         self.create_emission_from_value(ConstantValue::Character(character), target)
     }
@@ -1483,16 +1493,16 @@ impl<'a> PrototypeEmitter<'a> {
             .get_type_binding(&(self.source_id, syntax.id))?;
         let bytes = self
             .source
-            .get_code(syntax.source_id())
+            .get_file(syntax.source_id())
             .get_bytes(syntax.node.span)?;
         let value = match type_id {
             TypeId::F_32 => {
-                let float = create_f32_from_decimal(bytes, syntax)?;
+                let float = parse_f32(bytes, syntax)?;
 
                 ConstantValue::F32(float)
             }
             TypeId::F_64 => {
-                let float = create_f64_from_decimal(bytes, syntax)?;
+                let float = parse_f64(bytes, syntax)?;
 
                 ConstantValue::F64(float)
             }
@@ -1501,19 +1511,15 @@ impl<'a> PrototypeEmitter<'a> {
                     let register = register_claims.expect_single()?;
 
                     match register.operand_type {
-                        OperandType::F_32 => {
-                            ConstantValue::F32(create_f32_from_decimal(bytes, syntax)?)
-                        }
-                        OperandType::F_64 => {
-                            ConstantValue::F64(create_f64_from_decimal(bytes, syntax)?)
-                        }
+                        OperandType::F_32 => ConstantValue::F32(parse_f32(bytes, syntax)?),
+                        OperandType::F_64 => ConstantValue::F64(parse_f64(bytes, syntax)?),
                         _ => {
                             return Err(CompileError::InvalidTypeBinding(type_id));
                         }
                     }
                 }
                 _ => {
-                    let float = create_f32_from_decimal(bytes, syntax)?;
+                    let float = parse_f32(bytes, syntax)?;
 
                     ConstantValue::F32(float)
                 }
@@ -1535,31 +1541,31 @@ impl<'a> PrototypeEmitter<'a> {
             .get_type_binding(&(self.source_id, syntax.id))?;
         let bytes = self
             .source
-            .get_code(syntax.source_id())
+            .get_file(syntax.source_id())
             .get_bytes(syntax.node.span)?;
         let value = match type_id {
-            TypeId::I_8 => ConstantValue::I8(create_i8_from_decimal(bytes, syntax)?),
-            TypeId::I_16 => ConstantValue::I16(create_i16_from_decimal(bytes, syntax)?),
-            TypeId::I_32 => ConstantValue::I32(create_i32_from_decimal(bytes, syntax)?),
-            TypeId::I_64 => ConstantValue::I64(create_i64_from_decimal(bytes, syntax)?),
-            TypeId::I_128 => ConstantValue::I128(create_i128_from_decimal(bytes, syntax)?),
+            TypeId::I_8 => ConstantValue::I8(parse_i8(bytes, syntax)?),
+            TypeId::I_16 => ConstantValue::I16(parse_i16(bytes, syntax)?),
+            TypeId::I_32 => ConstantValue::I32(parse_i32(bytes, syntax)?),
+            TypeId::I_64 => ConstantValue::I64(parse_i64(bytes, syntax)?),
+            TypeId::I_128 => ConstantValue::I128(parse_i128(bytes, syntax)?),
             TypeId::I_SIZE => {
                 if cfg!(target_pointer_width = "64") {
-                    ConstantValue::I64(create_i64_from_decimal(bytes, syntax)?)
+                    ConstantValue::I64(parse_i64(bytes, syntax)?)
                 } else {
-                    ConstantValue::I32(create_i32_from_decimal(bytes, syntax)?)
+                    ConstantValue::I32(parse_i32(bytes, syntax)?)
                 }
             }
-            TypeId::U_8 => ConstantValue::U8(create_u8_from_decimal(bytes, syntax)?),
-            TypeId::U_16 => ConstantValue::U16(create_u16_from_decimal(bytes, syntax)?),
-            TypeId::U_32 => ConstantValue::U32(create_u32_from_decimal(bytes, syntax)?),
-            TypeId::U_64 => ConstantValue::U64(create_u64_from_decimal(bytes, syntax)?),
-            TypeId::U_128 => ConstantValue::U128(create_u128_from_decimal(bytes, syntax)?),
+            TypeId::U_8 => ConstantValue::U8(parse_u8(bytes, syntax)?),
+            TypeId::U_16 => ConstantValue::U16(parse_u16(bytes, syntax)?),
+            TypeId::U_32 => ConstantValue::U32(parse_u32(bytes, syntax)?),
+            TypeId::U_64 => ConstantValue::U64(parse_u64(bytes, syntax)?),
+            TypeId::U_128 => ConstantValue::U128(parse_u128(bytes, syntax)?),
             TypeId::U_SIZE => {
                 if cfg!(target_pointer_width = "64") {
-                    ConstantValue::U64(create_u64_from_decimal(bytes, syntax)?)
+                    ConstantValue::U64(parse_u64(bytes, syntax)?)
                 } else {
-                    ConstantValue::U32(create_u32_from_decimal(bytes, syntax)?)
+                    ConstantValue::U32(parse_u32(bytes, syntax)?)
                 }
             }
             _ => match &target {
@@ -1567,42 +1573,22 @@ impl<'a> PrototypeEmitter<'a> {
                     let register = register_claims.expect_single()?;
 
                     match register.operand_type {
-                        OperandType::I_8 => {
-                            ConstantValue::I8(create_i8_from_decimal(bytes, syntax)?)
-                        }
-                        OperandType::I_16 => {
-                            ConstantValue::I16(create_i16_from_decimal(bytes, syntax)?)
-                        }
-                        OperandType::I_32 => {
-                            ConstantValue::I32(create_i32_from_decimal(bytes, syntax)?)
-                        }
-                        OperandType::I_64 => {
-                            ConstantValue::I64(create_i64_from_decimal(bytes, syntax)?)
-                        }
-                        OperandType::I_128 => {
-                            ConstantValue::I128(create_i128_from_decimal(bytes, syntax)?)
-                        }
-                        OperandType::U_8 => {
-                            ConstantValue::U8(create_u8_from_decimal(bytes, syntax)?)
-                        }
-                        OperandType::U_16 => {
-                            ConstantValue::U16(create_u16_from_decimal(bytes, syntax)?)
-                        }
-                        OperandType::U_32 => {
-                            ConstantValue::U32(create_u32_from_decimal(bytes, syntax)?)
-                        }
-                        OperandType::U_64 => {
-                            ConstantValue::U64(create_u64_from_decimal(bytes, syntax)?)
-                        }
-                        OperandType::U_128 => {
-                            ConstantValue::U128(create_u128_from_decimal(bytes, syntax)?)
-                        }
+                        OperandType::I_8 => ConstantValue::I8(parse_i8(bytes, syntax)?),
+                        OperandType::I_16 => ConstantValue::I16(parse_i16(bytes, syntax)?),
+                        OperandType::I_32 => ConstantValue::I32(parse_i32(bytes, syntax)?),
+                        OperandType::I_64 => ConstantValue::I64(parse_i64(bytes, syntax)?),
+                        OperandType::I_128 => ConstantValue::I128(parse_i128(bytes, syntax)?),
+                        OperandType::U_8 => ConstantValue::U8(parse_u8(bytes, syntax)?),
+                        OperandType::U_16 => ConstantValue::U16(parse_u16(bytes, syntax)?),
+                        OperandType::U_32 => ConstantValue::U32(parse_u32(bytes, syntax)?),
+                        OperandType::U_64 => ConstantValue::U64(parse_u64(bytes, syntax)?),
+                        OperandType::U_128 => ConstantValue::U128(parse_u128(bytes, syntax)?),
                         _ => {
                             return Err(CompileError::InvalidTypeBinding(type_id));
                         }
                     }
                 }
-                _ => ConstantValue::I32(create_i32_from_decimal(bytes, syntax)?),
+                _ => ConstantValue::I32(parse_i32(bytes, syntax)?),
             },
         };
 
@@ -1796,9 +1782,9 @@ impl<'a> PrototypeEmitter<'a> {
         if index.node.kind == SyntaxKind::IntegerExpression {
             let index_bytes = self
                 .source
-                .get_code(index.source_id())
+                .get_file(index.source_id())
                 .get_bytes(index.node.span)?;
-            let constant_index = create_usize_from_decimal(index_bytes, index)?;
+            let constant_index = parse_usize(index_bytes, index)?;
 
             if constant_index >= array_length {
                 return Err(CompileError::IndexOutOfBounds {
@@ -2046,11 +2032,11 @@ impl<'a> PrototypeEmitter<'a> {
                 let type_arguments =
                     if let Type::FunctionDefinition { type_arguments, .. } = callee_type {
                         type_arguments
-                            .as_usize_range()
+                            .as_range()
                             .map(|index| {
                                 let type_id = *self.context.types.get_type_member(index)?;
 
-                                self.context.get_inferred_type_id(type_id)
+                                self.context.infer_type(type_id)
                             })
                             .try_collect::<TypeId::SmallVec>()?
                     } else {
@@ -3073,9 +3059,9 @@ impl<'a> PrototypeEmitter<'a> {
             type_argument_ids.push(parent_type_id);
         }
 
-        for index in type_arguments.as_usize_range() {
+        for index in type_arguments.as_range() {
             let raw_type_id = *self.context.types.get_type_member(index)?;
-            let type_argument_id = self.context.get_inferred_type_id(raw_type_id)?;
+            let type_argument_id = self.context.infer_type(raw_type_id)?;
 
             type_argument_ids.push(type_argument_id);
         }

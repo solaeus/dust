@@ -1,16 +1,24 @@
 //! The Dust programming language library.
 #![expect(incomplete_features)]
-#![feature(inherent_associated_types, iterator_try_collect)]
+#![feature(inherent_associated_types, iterator_try_collect, step_trait)]
 
 pub mod compiler;
 pub mod constants;
-pub mod crate_config;
+pub mod diagnostic;
 pub mod dust_type;
 pub mod dust_value;
 pub mod error;
 pub mod instruction;
+pub mod package;
 pub mod program;
 pub mod prototype;
+
+mod context;
+mod declaration_resolver;
+mod prototype_emitter;
+mod prototypes;
+mod type_resolver;
+mod value_parsers;
 
 /// Determines an optimal inline capacity for `SmallVec<T>` based on the size of `T` and the target
 /// platform's pointer size. Given a minimum capacity, it determines if extra elements can be added

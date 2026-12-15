@@ -9,8 +9,6 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use annotate_snippets::Group;
-use dust_error::DustError;
 use rustc_hash::{FxBuildHasher, FxHasher};
 use serde::{Deserialize, Serialize};
 
@@ -407,12 +405,4 @@ impl ConstantId {
 pub enum ConstantsError {
     InvalidConstantPayload,
     MissingConstant(u16),
-}
-
-impl<'a> DustError<'a> for ConstantsError {
-    type Info = ();
-
-    fn add_report(&self, _: Self::Info, groups: &mut Vec<Group<'a>>) {
-        self.add_internal_report(groups);
-    }
 }

@@ -8,7 +8,7 @@ use indexmap::IndexMap;
 use rustc_hash::{FxBuildHasher, FxHasher};
 use serde::{Deserialize, Serialize};
 
-use crate::compiler::error::CompileError;
+use crate::error::CompileError;
 
 #[derive(Debug)]
 pub struct Symbols {

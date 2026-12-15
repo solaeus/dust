@@ -23,12 +23,12 @@ mod while_expression;
 #[macro_export]
 macro_rules! assert_program_eq {
     ($code: literal, prototypes: $prototypes: expr, return_type: $return_type: expr) => {
-        use dust_source::{Source, Sources};
+        use dust_source::{Source, SourceFile};
         use $crate::compiler::Compiler;
 
-        let mut source = Sources::new("test_program".to_string());
+        let mut source = Source::new("test_program".to_string());
 
-        source.add_code(Source::validated("test", $code));
+        source.add_code(SourceFile::validated("test", $code));
 
         let program = Compiler::new(source).compile().unwrap();
 

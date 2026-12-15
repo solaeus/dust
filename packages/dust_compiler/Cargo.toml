@@ -10,7 +10,6 @@ version.workspace = true
 
 [dependencies]
 annotate-snippets.workspace = true
-dust_error.path = "../dust_error"
 dust_lexer.path = "../dust_lexer"
 dust_parser.path = "../dust_parser"
 dust_source.path = "../dust_source"

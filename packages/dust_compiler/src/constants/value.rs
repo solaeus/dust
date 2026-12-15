@@ -7,8 +7,7 @@ use dust_syntax::{
 };
 
 use crate::{
-    compiler::{context::types::TypeId, error::CompileError, prototypes::PrototypeId},
-    instruction::OperandType,
+    context::types::TypeId, error::CompileError, instruction::OperandType, prototypes::PrototypeId,
 };
 
 #[derive(Clone, Copy, Debug)]

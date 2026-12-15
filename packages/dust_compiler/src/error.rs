@@ -1,158 +1,180 @@
-//! Top-level error for the Dust language API that can create detailed reports with source code
-//! annotations.
-use std::fmt::{self, Debug, Display, Formatter};
+use std::path::PathBuf;
 
-use annotate_snippets::{Group, Renderer};
-use dust_error::DustError;
-use dust_parser::error::ParseError;
-use dust_source::{SourceError, Sources};
-use dust_syntax::{Syntax, error::SyntaxError};
+use dust_source::{Position, SourceError, SourceId, Span};
+use dust_syntax::{SyntaxId, error::SyntaxError, node::SyntaxKind};
 
 use crate::{
-    compiler::{context::Context, error::CompileError},
-    constants::ConstantsError,
+    constants::{ConstantsError, value::ConstantValue},
+    context::{declarations::DeclarationId, symbols::SymbolId, types::TypeId},
+    prototype_emitter::JumpId,
 };
 
-#[derive(Debug)]
-pub struct Error<'src> {
-    errors: Vec<ErrorKind>,
-    context: ErrorContext<'src>,
-}
+#[derive(Clone, Debug)]
+pub enum CompileError {
+    // User errors
+    CannotApplyOperator {
+        operator: SyntaxKind,
+        type_id: TypeId,
+        operand_position: Position,
+    },
+    CannotInferType {
+        type_id: TypeId,
+    },
+    CannotIndex {
+        type_id: TypeId,
+        position: Position,
+    },
+    CannotMutate {
+        position: Position,
+    },
+    ConstantValueOverflow {
+        position: Position,
+    },
+    ConstantBinaryOverflow {
+        left_value: ConstantValue,
+        left_span: Span,
+        right_value: ConstantValue,
+        right_span: Span,
+        operator: SyntaxKind,
+        source_id: SourceId,
+    },
+    ConstantUnaryOverflow {
+        value: ConstantValue,
+        operand_span: Span,
+        operator: SyntaxKind,
+        source_id: SourceId,
+    },
+    InvalidConstantExponent {
+        base_value: ConstantValue,
+        base_span: Span,
+        exponent_value: ConstantValue,
+        exponent_span: Span,
+        operator: SyntaxKind,
+        source_id: SourceId,
+    },
+    ExpectedIntegerIndex {
+        found: TypeId,
+        position: Position,
+    },
+    ExpectedBooleanExpression {
+        found: TypeId,
+        node_kind: SyntaxKind,
+        position: Position,
+    },
+    TypeConflict {
+        expected_type: TypeId,
+        expected_position: Option<Position>,
+        found_type: TypeId,
+        found_position: Position,
+    },
+    DeclarationOutOfScope {
+        declaration_id: DeclarationId,
+        usage_position: Position,
+    },
+    Undeclared {
+        symbol_id: SymbolId,
+        usage_position: Position,
+    },
+    UnresolvedModule {
+        symbol_id: SymbolId,
+    },
+    ExpectedFunctionType {
+        found: TypeId,
+        position: Position,
+    },
+    ExpectedValue {
+        source_id: SourceId,
+        syntax_id: SyntaxId,
+    },
+    IndexOutOfBounds {
+        index: usize,
+        length: usize,
+        position: Position,
+    },
+    ExpectedNativeFunctionCall {
+        position: Position,
+    },
+    ExpectedMainFunction,
+    ExpectedFileModule {
+        path: PathBuf,
+        position: Position,
+    },
+    ExpectedIndexableType {
+        type_id: TypeId,
+    },
+    SelfTypeOutsideOfImpl {
+        position: Position,
+    },
+    UnexpectedSyntax {
+        found: SyntaxKind,
+    },
 
-impl<'src> Error<'src> {
-    pub fn new(errors: Vec<ErrorKind>, context: ErrorContext<'src>) -> Self {
-        Self { errors, context }
-    }
-
-    pub fn error_count(&self) -> usize {
-        self.errors.len()
-    }
-}
-
-impl<'src> From<SourceError> for Error<'src> {
-    fn from(source_error: SourceError) -> Self {
-        Self::new(vec![ErrorKind::Source(source_error)], ErrorContext::None)
-    }
-}
-
-impl<'a> Display for Error<'a> {
-    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        let (source, syntax, context) = match &self.context {
-            ErrorContext::Full(source, syntax, context) => {
-                (Some(source), Some(syntax), Some(context))
-            }
-            ErrorContext::Source(source) => (Some(source), None, None),
-            ErrorContext::None => (None, None, None),
-        };
-        let mut groups = Vec::new();
-
-        for error in &self.errors {
-            match error {
-                ErrorKind::Source(source_error) => source_error.add_report((), &mut groups),
-                ErrorKind::Parse(parse_error) => {
-                    if let Some(source) = source {
-                        parse_error.add_report(source, &mut groups)
-                    } else {
-                        MissingErrorContext.add_report((), &mut groups);
-                    }
-                }
-                ErrorKind::Compile(compile_error) => {
-                    if let Some(source) = source
-                        && let Some(syntax) = syntax
-                        && let Some(context) = context
-                    {
-                        compile_error.add_report((source, syntax, context), &mut groups)
-                    } else {
-                        MissingErrorContext.add_report((), &mut groups);
-                    }
-                }
-                ErrorKind::Meta(meta_error) => {
-                    meta_error.add_report((), &mut groups);
-                }
-            }
-
-            let report_string = Renderer::styled().render(&groups);
-
-            groups.clear();
-            writeln!(f, "{report_string}")?;
-        }
-
-        Ok(())
-    }
-}
-
-/// An error that can occur while interpreting Dust code.
-#[derive(Debug)]
-pub enum ErrorKind {
+    // Internal errors
+    CannotPlaceEncodedValue {
+        source_id: SourceId,
+        syntax_id: SyntaxId,
+    },
+    ConstantList(ConstantsError),
+    ExpectedAlgebraicType(TypeId),
+    ExpectedAlgebraicTypeDefinition(DeclarationId),
+    ExpectedAllocation,
+    ExpectedArrayType(TypeId),
+    ExpectedConcreteType,
+    ExpectedConstantDefinition(DeclarationId),
+    ExpectedEncodedValue {
+        found: ConstantValue,
+    },
+    ExpectedFieldDefinition(DeclarationId),
+    ExpectedFunctionDefinition(DeclarationId),
+    ExpectedFunctionDefinitionType(TypeId),
+    ExpectedImplementationDefinition(DeclarationId),
+    ExpectedInferredType(TypeId),
+    ExpectedInstruction,
+    ExpectedJumpPlacement(JumpId),
+    ExpectedLocalDefinition(DeclarationId),
+    ExpectedReferenceType(TypeId),
+    ExpectedScopeId(DeclarationId),
+    ExpectedStructDefinition(DeclarationId),
+    ExpectedSyntax {
+        expected: &'static [SyntaxKind],
+    },
+    ExpectedTypeDeclaration(DeclarationId),
+    ExpectedVariantDefinition(DeclarationId),
+    InvalidContext,
+    InvalidEmission,
+    InvalidRegisterAllocation,
+    InvalidTypeBinding(TypeId),
+    MissingDeclarationBinding {
+        source_id: SourceId,
+        syntax_id: SyntaxId,
+    },
+    MissingSyntax(DeclarationId),
+    MissingTypeArgument(DeclarationId),
+    MissingTypeBinding {
+        source_id: SourceId,
+        syntax_id: SyntaxId,
+    },
+    MissingTypeMember(u32),
+    ScopeStackUnderflow,
     Source(SourceError),
-    Parse(ParseError),
-    Compile(CompileError),
-    Meta(MissingErrorContext),
+    Syntax(SyntaxError),
+    UnexpectedType(TypeId),
 }
 
-impl From<ParseError> for ErrorKind {
-    fn from(parse_error: ParseError) -> Self {
-        ErrorKind::Parse(parse_error)
-    }
-}
-
-impl From<CompileError> for ErrorKind {
-    fn from(compile_error: CompileError) -> Self {
-        ErrorKind::Compile(compile_error)
-    }
-}
-
-impl From<SyntaxError> for ErrorKind {
+impl From<SyntaxError> for CompileError {
     fn from(error: SyntaxError) -> Self {
-        ErrorKind::Compile(CompileError::Syntax(error))
+        CompileError::Syntax(error)
     }
 }
 
-impl From<ConstantsError> for ErrorKind {
+impl From<ConstantsError> for CompileError {
     fn from(error: ConstantsError) -> Self {
-        ErrorKind::Compile(CompileError::ConstantList(error))
+        CompileError::ConstantList(error)
     }
 }
 
-impl From<SourceError> for ErrorKind {
+impl From<SourceError> for CompileError {
     fn from(error: SourceError) -> Self {
-        ErrorKind::Source(error)
-    }
-}
-
-impl From<MissingErrorContext> for ErrorKind {
-    fn from(error: MissingErrorContext) -> Self {
-        ErrorKind::Meta(error)
-    }
-}
-
-#[derive(Debug)]
-pub enum ErrorContext<'src> {
-    None,
-    Source(Sources<'src>),
-    Full(Sources<'src>, Syntax, Box<Context>),
-}
-
-impl<'src> ErrorContext<'src> {
-    pub fn parts(&self) -> (Option<&Sources<'src>>, Option<&Syntax>, Option<&Context>) {
-        match self {
-            ErrorContext::None => (None, None, None),
-            ErrorContext::Source(source) => (Some(source), None, None),
-            ErrorContext::Full(source, syntax, context) => {
-                (Some(source), Some(syntax), Some(context))
-            }
-        }
-    }
-}
-
-/// An error occurred but the context needed to generate a report is missing.
-#[derive(Debug)]
-pub struct MissingErrorContext;
-
-impl<'a> DustError<'a> for MissingErrorContext {
-    type Info = ();
-
-    fn add_report(&self, _: Self::Info, groups: &mut Vec<Group<'a>>) {
-        self.add_internal_report(groups);
+        CompileError::Source(error)
     }
 }

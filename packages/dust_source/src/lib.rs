@@ -1,35 +1,32 @@
 use std::{
     borrow::Cow,
     fmt::{self, Debug, Display, Formatter},
-    fs::File,
-    io::{self, Read},
+    io::{self},
     ops::Range,
     path::{Path, PathBuf},
 };
 
-use annotate_snippets::{Group, Level, Renderer};
-use dust_error::DustError;
 use serde::{Deserialize, Serialize};
 use tracing::{error, warn};
 
 #[derive(Debug, Clone)]
-pub struct Sources<'src> {
+pub struct Source<'src> {
     program_name: String,
-    code: Vec<Source<'src>>,
+    files: Vec<SourceFile<'src>>,
 }
 
-impl<'src> Sources<'src> {
+impl<'src> Source<'src> {
     pub fn new(program_name: String) -> Self {
         Self {
             program_name,
-            code: Vec::new(),
+            files: Vec::new(),
         }
     }
 
     pub fn with_capacity(program_name: String, capacity: usize) -> Self {
         Self {
             program_name,
-            code: Vec::with_capacity(capacity),
+            files: Vec::with_capacity(capacity),
         }
     }
 
@@ -42,49 +39,42 @@ impl<'src> Sources<'src> {
     }
 
     pub fn file_count(&self) -> usize {
-        self.code.len()
+        self.files.len()
     }
 
-    pub fn code(&self) -> &[Source<'src>] {
-        &self.code
+    pub fn files(&self) -> &[SourceFile<'src>] {
+        &self.files
     }
 
-    pub fn add_code(&mut self, file: Source<'src>) -> SourceId {
-        let id = SourceId(self.code.len() as u32);
+    pub fn add_file(&mut self, file: SourceFile<'src>) -> SourceId {
+        let id = SourceId(self.files.len() as u32);
 
-        self.code.push(file);
+        self.files.push(file);
 
         id
     }
 
-    pub fn get_code(&self, source_id: SourceId) -> &Source<'src> {
-        &self.code[source_id.0 as usize]
+    pub fn get_file(&self, source_id: SourceId) -> &SourceFile<'src> {
+        &self.files[source_id.0 as usize]
     }
 
     pub fn get_content(&self, position: Position) -> Result<&str, SourceError> {
-        self.get_code(position.source_id).get_str(position.span)
+        self.get_file(position.source_id).get_str(position.span)
     }
 
     pub fn set_utf8_validated(&mut self, source_id: SourceId) {
-        if let Some(code) = self.code.get_mut(source_id.0 as usize) {
+        if let Some(code) = self.files.get_mut(source_id.0 as usize) {
             code.set_utf8_validated(true);
         }
     }
 
     pub fn ids(&self) -> impl Iterator<Item = SourceId> {
-        (0..self.code.len() as u32).map(SourceId)
+        (0..self.files.len() as u32).map(SourceId)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (SourceId, &Source<'src>)> {
-        self.code
+    pub fn iter(&self) -> impl Iterator<Item = (SourceId, &SourceFile<'src>)> {
+        self.files
             .iter()
-            .enumerate()
-            .map(|(index, file)| (SourceId(index as u32), file))
-    }
-
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = (SourceId, &mut Source<'src>)> {
-        self.code
-            .iter_mut()
             .enumerate()
             .map(|(index, file)| (SourceId(index as u32), file))
     }
@@ -102,65 +92,36 @@ impl SourceId {
 }
 
 #[derive(Clone, Debug)]
-pub struct Source<'src> {
-    inner: SourceInner<'src>,
+pub struct SourceFile<'src> {
+    code: SourceCode<'src>,
     utf8_validated: bool,
 }
 
-impl<'src> Source<'src> {
-    pub fn file<P: AsRef<Path>>(path: P) -> Result<Self, SourceError> {
-        let path = path
-            .as_ref()
-            .canonicalize()
-            .map_err(|error| SourceError::CannotOpen {
-                io_error: error.kind(),
-            })?;
-        let metadata = path.metadata().map_err(|error| SourceError::CannotOpen {
-            io_error: error.kind(),
-        })?;
-
-        if !metadata.is_file() {
-            return Err(SourceError::ExpectedFilePath {
-                found: path.display().to_string(),
-            });
-        }
-
-        let mut content = Vec::with_capacity(metadata.len() as usize);
-
-        File::options()
-            .read(true)
-            .open(&path)
-            .map_err(|error| SourceError::CannotOpen {
-                io_error: error.kind(),
-            })?
-            .read_to_end(&mut content)
-            .map_err(|error| SourceError::CannotOpen {
-                io_error: error.kind(),
-            })?;
-
-        Ok(Source {
-            inner: SourceInner::File { path, content },
+impl<'src> SourceFile<'src> {
+    pub fn file(path: PathBuf, content: Vec<u8>) -> Self {
+        SourceFile {
+            code: SourceCode::File { path, content },
             utf8_validated: false,
-        })
+        }
     }
 
     pub fn unvalidated(name: &'src str, content: &'src [u8]) -> Self {
-        Source {
-            inner: SourceInner::Borrowed { name, content },
+        SourceFile {
+            code: SourceCode::Borrowed { name, content },
             utf8_validated: false,
         }
     }
 
     pub fn unvalidated_owned(name: &'src str, content: Vec<u8>) -> Self {
-        Source {
-            inner: SourceInner::Owned { name, content },
+        SourceFile {
+            code: SourceCode::Owned { name, content },
             utf8_validated: false,
         }
     }
 
     pub const fn validated(name: &'src str, content: &'src str) -> Self {
-        Source {
-            inner: SourceInner::Borrowed {
+        SourceFile {
+            code: SourceCode::Borrowed {
                 name,
                 content: content.as_bytes(),
             },
@@ -169,8 +130,8 @@ impl<'src> Source<'src> {
     }
 
     pub fn validated_owned(name: &'src str, content: String) -> Self {
-        Source {
-            inner: SourceInner::Owned {
+        SourceFile {
+            code: SourceCode::Owned {
                 name,
                 content: content.into_bytes(),
             },
@@ -179,16 +140,16 @@ impl<'src> Source<'src> {
     }
 
     pub fn path(&self) -> Option<&Path> {
-        match &self.inner {
-            SourceInner::File { path, .. } => Some(path),
+        match &self.code {
+            SourceCode::File { path, .. } => Some(path),
             _ => None,
         }
     }
 
     pub fn file_name(&self) -> &str {
-        match &self.inner {
-            SourceInner::Borrowed { name, .. } | SourceInner::Owned { name, .. } => name,
-            SourceInner::File { path, .. } => path
+        match &self.code {
+            SourceCode::Borrowed { name, .. } | SourceCode::Owned { name, .. } => name,
+            SourceCode::File { path, .. } => path
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("<invalid file name>"),
@@ -196,11 +157,11 @@ impl<'src> Source<'src> {
     }
 
     pub fn path_or_name(&self) -> Cow<'_, str> {
-        match &self.inner {
-            SourceInner::Borrowed { name, .. } | SourceInner::Owned { name, .. } => {
+        match &self.code {
+            SourceCode::Borrowed { name, .. } | SourceCode::Owned { name, .. } => {
                 Cow::Borrowed(name)
             }
-            SourceInner::File { path, .. } => path.to_string_lossy(),
+            SourceCode::File { path, .. } => path.to_string_lossy(),
         }
     }
 
@@ -236,9 +197,9 @@ impl<'src> Source<'src> {
     }
 
     pub fn content_as_bytes(&self) -> &[u8] {
-        match &self.inner {
-            SourceInner::Borrowed { content, .. } => content,
-            SourceInner::File { content, .. } | SourceInner::Owned { content, .. } => content,
+        match &self.code {
+            SourceCode::Borrowed { content, .. } => content,
+            SourceCode::File { content, .. } | SourceCode::Owned { content, .. } => content,
         }
     }
 
@@ -265,22 +226,22 @@ impl<'src> Source<'src> {
             unsafe { str::from_utf8_unchecked(utf8_bytes) }
         }
 
-        match &self.inner {
-            SourceInner::Borrowed { name, content } => {
+        match &self.code {
+            SourceCode::Borrowed { name, content } => {
                 if self.utf8_validated {
                     unsafe { str::from_utf8_unchecked(content) }
                 } else {
                     handle_utf8_validation(name, content)
                 }
             }
-            SourceInner::Owned { name, content } => {
+            SourceCode::Owned { name, content } => {
                 if self.utf8_validated {
                     unsafe { str::from_utf8_unchecked(content) }
                 } else {
                     handle_utf8_validation(name, content)
                 }
             }
-            SourceInner::File { path, content } => {
+            SourceCode::File { path, content } => {
                 if self.utf8_validated {
                     unsafe { str::from_utf8_unchecked(content) }
                 } else {
@@ -291,7 +252,7 @@ impl<'src> Source<'src> {
     }
 }
 
-impl Debug for SourceInner<'_> {
+impl Debug for SourceCode<'_> {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         match self {
             Self::File { path, content } => f
@@ -314,7 +275,7 @@ impl Debug for SourceInner<'_> {
 }
 
 #[derive(Clone)]
-pub enum SourceInner<'src> {
+enum SourceCode<'src> {
     File {
         path: PathBuf,
         content: Vec<u8>,
@@ -421,53 +382,4 @@ pub enum SourceError {
 
     // Internal errors
     FileContentOutOfBounds { span: Span, length: usize },
-}
-
-impl Display for SourceError {
-    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        let mut groups = Vec::new();
-
-        self.add_report((), &mut groups);
-
-        let renderer = Renderer::styled();
-        let report = renderer.render(&groups);
-
-        write!(f, "{report}")
-    }
-}
-
-impl<'src> DustError<'src> for SourceError {
-    type Info = ();
-
-    fn add_report(&self, _: Self::Info, reports: &mut Vec<Group<'src>>) {
-        let group = match self {
-            SourceError::CannotOpen { io_error } => {
-                let title = "Cannot open source file";
-                let message = io_error.to_string();
-
-                Group::with_title(Level::ERROR.primary_title(title))
-                    .element(Level::ERROR.message(message))
-            }
-            SourceError::ExpectedFilePath { found } => {
-                let title = "Expected file path".to_string();
-                let message = format!("\"{found}\" exists but is not a file.");
-                let help = if Path::new(found).is_dir() {
-                    "You may have meant \"{found}.ds\" or \"{found}/mod.ds\"."
-                } else {
-                    "Please provide a path to a Dust source file."
-                };
-
-                Group::with_title(Level::ERROR.primary_title(title))
-                    .element(Level::ERROR.message(message))
-                    .element(Level::HELP.message(help))
-            }
-            SourceError::FileContentOutOfBounds { .. } => {
-                self.add_internal_report(reports);
-
-                return;
-            }
-        };
-
-        reports.push(group);
-    }
 }

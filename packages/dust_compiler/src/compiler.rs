@@ -1,62 +1,49 @@
-pub mod context;
-mod declaration_resolver;
-pub mod error;
-mod prototype_emitter;
-pub mod prototypes;
-mod type_resolver;
-mod value_creation;
-
-#[cfg(test)]
-pub(crate) mod tests;
-
 use dust_lexer::Lexer;
 use dust_parser::Parser;
-use dust_source::{SourceId, Sources};
+use dust_source::{Source, SourceId};
 use dust_syntax::{Syntax, components::FunctionItem, node::SyntaxKind};
 
 use crate::{
-    compiler::{
-        context::{
-            Context,
-            declarations::{CrateKind, Declaration, DeclarationId, Definition, ModuleKind},
-            scopes::{Barrier, BarrierTracker, ScopeId},
-            types::TypeId,
-        },
-        declaration_resolver::{DeclarationResolver, FileModule},
-        error::CompileError,
-        prototype_emitter::PrototypeEmitter,
-        prototypes::{PrototypeId, Prototypes},
-        type_resolver::TypeResolver,
-    },
     constants::ConstantsBuilder,
+    context::{
+        Context,
+        declarations::{CrateKind, Declaration, DeclarationId, Definition, ModuleKind},
+        scopes::{Barrier, BarrierTracker, ScopeId},
+        types::TypeId,
+    },
+    declaration_resolver::{DeclarationResolver, FileModule},
+    diagnostic::emitter::DiagnosticEmitter,
     dust_type::DustType,
-    error::{Error, ErrorContext, ErrorKind},
+    error::CompileError,
     instruction::OperandType,
     program::Program,
+    prototype_emitter::PrototypeEmitter,
+    prototypes::{PrototypeId, Prototypes},
+    type_resolver::TypeResolver,
 };
 
 pub struct Compiler<'src> {
     syntax: Syntax,
-    source: Sources<'src>,
+    source: Source<'src>,
     constants: ConstantsBuilder,
     context: Context,
     prototypes: Prototypes,
-    errors: Vec<ErrorKind>,
+    diagnostics: DiagnosticEmitter,
 }
 
 impl<'src> Compiler<'src> {
-    pub fn new(source: Sources<'src>) -> Self {
+    pub fn new(source: Source<'src>, diagnostics: DiagnosticEmitter) -> Self {
         Self {
             syntax: Syntax::with_capacity(source.file_count()),
             source,
             constants: ConstantsBuilder::new(),
             context: Context::new(),
             prototypes: Prototypes::new(),
-            errors: Vec::new(),
+            diagnostics,
         }
     }
 
-    pub fn compile(mut self) -> Result<Program, Error<'src>> {
+    pub fn compile(mut self) -> Result<Program, CompileError> {
         match self.compile_inner() {
             Ok(return_type) => {
                 let (constants, _) = self.constants.build();
@@ -70,21 +57,13 @@ impl<'src> Compiler<'src> {
 
                 Ok(program)
             }
-            Err(error) => {
-                self.errors.push(error);
-
-                let error_context =
-                    ErrorContext::Full(self.source, self.syntax, Box::new(self.context));
-                let errors = Error::new(self.errors, error_context);
-
-                Err(errors)
-            }
+            Err(error) => Err(error),
         }
     }
 
     pub fn compile_with_extras(
         mut self,
-    ) -> Result<(Program, Sources<'src>, Syntax, Vec<OperandType>), Error<'src>> {
+    ) -> Result<(Program, Source<'src>, Syntax, Vec<OperandType>), CompileError> {
         match self.compile_inner() {
             Ok(return_type) => {
                 let (constants, constant_tags) = self.constants.build();
@@ -97,19 +76,11 @@ impl<'src> Compiler<'src> {
 
                 Ok((program, self.source, self.syntax, constant_tags))
             }
-            Err(error) => {
-                self.errors.push(error);
-
-                let error_context =
-                    ErrorContext::Full(self.source, self.syntax, Box::new(self.context));
-                let errors = Error::new(self.errors, error_context);
-
-                Err(errors)
-            }
+            Err(error) => Err(error),
         }
     }
 
-    fn compile_inner(&mut self) -> Result<DustType, ErrorKind> {
+    fn compile_inner(&mut self) -> Result<DustType, CompileError> {
         let program_symbol_id = self.context.symbols.add_symbol(self.source.program_name());
         let program_scope_id = self.context.scopes.enter_scope(Barrier::Module, None);
 
@@ -168,7 +139,7 @@ impl<'src> Compiler<'src> {
             .context
             .declarations
             .find_declaration_id(main_symbol_id, main_module_scope_id)
-            .ok_or(ErrorKind::Compile(CompileError::ExpectedMainFunction))?;
+            .ok_or(CompileError::ExpectedMainFunction)?;
 
         self.prototypes
             .monomorphize_main_prototype(main_function_declaration_id);
@@ -192,8 +163,8 @@ impl<'src> Compiler<'src> {
         public: bool,
         worklist: &mut Vec<FileModule>,
         forward_references: &mut Vec<DeclarationId>,
-    ) -> Result<ScopeId, ErrorKind> {
-        let source_code = self.source.get_code(module_source_id);
+    ) -> Result<ScopeId, CompileError> {
+        let source_code = self.source.get_file(module_source_id);
         let lexer = if source_code.utf8_validated() {
             Lexer::validated(source_code.content_as_str())
         } else {
@@ -227,8 +198,8 @@ impl<'src> Compiler<'src> {
             &mut self.context,
             forward_references,
             worklist,
-            &mut self.errors,
             module_scope_id,
+            &mut self.diagnostics,
         );
         let module_root = self
             .syntax
@@ -258,13 +229,13 @@ impl<'src> Compiler<'src> {
                         let declaration = self.context.declarations.get_declaration(declaration_id);
 
                         if crossed_barriers.should_block(&declaration.definition) {
-                            return Err(ErrorKind::Compile(CompileError::Undeclared {
+                            return Err(CompileError::Undeclared {
                                 symbol_id: forward_reference.symbol_id,
                                 usage_position: forward_reference
                                     .syntax
-                                    .ok_or(CompileError::MissingSyntax(declaration_id))?
+                                    .ok_or(CompileError::MissingSyntax(declaration_id)?)
                                     .0,
-                            }));
+                            });
                         }
 
                         break declaration_id;
@@ -274,13 +245,13 @@ impl<'src> Compiler<'src> {
                     current_scope_id = if let Some(parent) = scope.parent {
                         parent
                     } else {
-                        return Err(ErrorKind::Compile(CompileError::Undeclared {
+                        return Err(CompileError::Undeclared {
                             symbol_id: forward_reference.symbol_id,
                             usage_position: forward_reference
                                 .syntax
-                                .ok_or(CompileError::MissingSyntax(forward_reference_id))?
+                                .ok_or(CompileError::MissingSyntax(forward_reference_id)?)
                                 .0,
-                        }));
+                        });
                     };
 
                     crossed_barriers.add(scope.barrier);
@@ -295,7 +266,7 @@ impl<'src> Compiler<'src> {
         Ok(module_scope_id)
     }
 
-    fn compile_prototype(&mut self, prototype_id: PrototypeId) -> Result<TypeId, ErrorKind> {
+    fn compile_prototype(&mut self, prototype_id: PrototypeId) -> Result<TypeId, CompileError> {
         let (declaration_id, mut type_arguments) = self
             .prototypes
             .get_monomorphized_function(prototype_id)
@@ -308,16 +279,11 @@ impl<'src> Compiler<'src> {
             ..
         } = declaration.definition
         else {
-            return Err(ErrorKind::Compile(
-                CompileError::ExpectedFunctionDefinition(declaration_id),
-            ));
+            return Err(CompileError::ExpectedFunctionDefinition(declaration_id));
         };
-        let (position, syntax_id) =
-            declaration
-                .syntax
-                .ok_or(ErrorKind::Compile(CompileError::ExpectedSyntax {
-                    expected: &[SyntaxKind::BlockExpression],
-                }))?;
+        let (position, syntax_id) = declaration.syntax.ok_or(CompileError::ExpectedSyntax {
+            expected: &[SyntaxKind::BlockExpression],
+        })?;
 
         let function_syntax = self
             .syntax
@@ -328,15 +294,12 @@ impl<'src> Compiler<'src> {
             body,
             ..
         } = function_syntax.as_component()?;
-        let body = body.ok_or(ErrorKind::Compile(CompileError::ExpectedSyntax {
+        let body = body.ok_or(CompileError::ExpectedSyntax {
             expected: &[SyntaxKind::BlockExpression],
-        }))?;
-        let (position, _syntax_id) =
-            declaration
-                .syntax
-                .ok_or(ErrorKind::Compile(CompileError::ExpectedSyntax {
-                    expected: &[SyntaxKind::BlockExpression],
-                }))?;
+        })?;
+        let (position, _syntax_id) = declaration.syntax.ok_or(CompileError::ExpectedSyntax {
+            expected: &[SyntaxKind::BlockExpression],
+        })?;
         let type_parameter_ids = self
             .context
             .get_type_parameter_ids(parent_impl_or_trait, type_parameters)?;
@@ -382,7 +345,7 @@ impl<'src> Compiler<'src> {
 
         self.prototypes.set_prototype(prototype_id, prototype);
 
-        let resolved_return_type_id = self.context.get_inferred_type_id(return_type_id)?;
+        let resolved_return_type_id = self.context.infer_type(return_type_id)?;
 
         Ok(resolved_return_type_id)
     }

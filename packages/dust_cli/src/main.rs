@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::Parser as CliParser;
-use dust_source::{Source, Sources};
+use dust_source::{Source, SourceFile};
 use tracing::{Event, Level, Subscriber, info, level_filters::LevelFilter};
 use tracing_subscriber::{
     fmt::{FmtContext, FormatEvent, FormatFields, format::Writer},
@@ -130,25 +130,25 @@ fn build_source<'src>(
         stdin,
         path,
     }: InputOptions,
-) -> Result<Sources<'src>, Error<'src>> {
-    let mut sources = Sources::new("dust_cli".to_string());
+) -> Result<Source<'src>, Error<'src>> {
+    let mut sources = Source::new("dust_cli".to_string());
 
     if let Some(source) = eval {
         let program_string = format!("fn main<T>() -> T {{\n    {source}\n}}");
 
-        sources.add_code(Source::validated_owned("input.ds", program_string));
+        sources.add_file(SourceFile::validated_owned("input.ds", program_string));
     } else if let Some(source) = source {
-        sources.add_code(Source::validated_owned("input.ds", source));
+        sources.add_file(SourceFile::validated_owned("input.ds", source));
     } else if stdin {
         let mut buffer = Vec::new();
 
         io::stdin().read_to_end(&mut buffer)?;
 
-        sources.add_code(Source::unvalidated_owned("stdin.ds", buffer));
+        sources.add_file(SourceFile::unvalidated_owned("stdin.ds", buffer));
     } else if let Some(path) = path
         && path.is_file()
     {
-        sources.add_code(Source::file(path)?);
+        sources.add_file(SourceFile::file(path)?);
     }
 
     Ok(sources)

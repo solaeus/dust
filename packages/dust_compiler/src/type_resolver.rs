@@ -1,4 +1,4 @@
-use dust_source::{SourceId, Sources};
+use dust_source::{Source, SourceId};
 use dust_syntax::{
     components::{
         ArrayExpression, ArrayRepeatExpression, AssignmentExpression, BlockExpression,
@@ -14,47 +14,45 @@ use dust_syntax::{
 use smallvec::SmallVec;
 
 use crate::{
-    compiler::{
-        context::{
-            Context,
-            declarations::{DeclarationId, Definition},
-            types::{InferredTypeConstraint, Type, TypeId, TypeMembers},
-        },
-        error::CompileError,
-        value_creation::create_usize_from_decimal,
+    context::{
+        Context,
+        declarations::{DeclarationId, Definition},
+        types::{InferredTypeConstraint, Type, TypeId, TypeMembers},
     },
-    error::ErrorKind,
+    diagnostic::{Diagnostic, emitter::DiagnosticEmitter},
+    error::CompileError,
+    value_parsers::parse_usize,
 };
 
-#[derive(Debug)]
 pub struct TypeResolver<'a> {
     context: &'a mut Context,
 
-    source: &'a Sources<'a>,
-
-    errors: &'a mut Vec<ErrorKind>,
+    source: &'a Source<'a>,
 
     source_id: SourceId,
+
+    diagnostics: &'a mut DiagnosticEmitter,
 }
 
 impl<'a> TypeResolver<'a> {
     pub fn new(
         context: &'a mut Context,
-        source: &'a Sources<'a>,
+        source: &'a Source<'a>,
         source_id: SourceId,
-        errors: &'a mut Vec<ErrorKind>,
+        diagnostics: &'a mut DiagnosticEmitter,
     ) -> Self {
         Self {
             context,
             source,
-            errors,
             source_id,
+            diagnostics,
         }
     }
 
     pub fn visit_function_body(
         &mut self,
         body: SyntaxReader,
+        return_type: SyntaxReader,
         return_type_id: TypeId,
     ) -> Result<(), CompileError> {
         let BlockExpression { children } = body.as_component()?;
@@ -63,45 +61,35 @@ impl<'a> TypeResolver<'a> {
 
         for child in children {
             if child.node.kind.is_expression() {
-                body_type_id = match self.visit_expression(child) {
-                    Ok(type_id) => type_id,
-                    Err(error) => {
-                        self.errors.push(ErrorKind::Compile(error));
-
-                        TypeId::UNIT
-                    }
-                };
+                body_type_id = self.visit_expression(child)?;
             } else {
-                match self.visit_statement(child) {
-                    Ok(()) => {}
-                    Err(error) => {
-                        self.errors.push(ErrorKind::Compile(error));
-                    }
-                }
+                self.visit_statement(child)?;
 
                 body_type_id = TypeId::UNIT;
             }
         }
 
-        self.unify_types(return_type_id, None, body_type_id, body)
+        self.unify_types(return_type_id, return_type, body_type_id, body);
+
+        Ok(())
     }
 
     fn unify_types<'b>(
         &'b mut self,
         left_id: TypeId,
-        left_syntax: Option<SyntaxReader<'b>>,
+        left_syntax: SyntaxReader<'b>,
         right_id: TypeId,
         right_syntax: SyntaxReader<'b>,
-    ) -> Result<(), CompileError> {
+    ) {
         if left_id == right_id {
-            return Ok(());
+            return;
         }
 
         let (left_id, left) = self.context.get_normalized_type(left_id)?;
         let (right_id, right) = self.context.get_normalized_type(right_id)?;
 
         if left_id == right_id {
-            return Ok(());
+            return;
         }
 
         match (left, right) {
@@ -118,24 +106,18 @@ impl<'a> TypeResolver<'a> {
                 },
             ) => {
                 match (left_constraint, right_constraint) {
-                    (Some(left_bound), Some(right_bound)) if left_bound != right_bound => {
-                        let expected_position = if let Some(left) = left_syntax {
-                            left.children().next_back().map(|child| child.position())
-                        } else {
-                            None
-                        };
-                        let found_position = right_syntax
-                            .children()
-                            .next_back()
-                            .unwrap_or(right_syntax)
-                            .position();
-
-                        return Err(CompileError::TypeConflict {
-                            expected_type: left_id,
-                            expected_position,
-                            found_type: right_id,
-                            found_position,
-                        });
+                    (Some(left_bound), Some(right_bound)) => {
+                        if left_bound != right_bound {
+                            self.diagnostics.emit(
+                                Diagnostic::TypeConflict {
+                                    expected: left_id,
+                                    expected_position: left_syntax.position(),
+                                    found: right_id,
+                                    found_position: right_syntax.position(),
+                                },
+                                self.context,
+                            )
+                        }
                     }
                     (Some(bound), None) => {
                         self.context.types.constrain_inferred_type(left_id, bound)?
@@ -174,15 +156,14 @@ impl<'a> TypeResolver<'a> {
 
                     if !satisfied {
                         let expected_position = if let Some(left) = left_syntax {
-                            left.children().next_back().map(|child| child.position())
+                            left.last_child()?.map(|child| child.position())
                         } else {
                             None
                         };
                         let found_position = right_syntax
-                            .children()
-                            .next_back()
-                            .unwrap_or(right_syntax)
-                            .position();
+                            .last_child()?
+                            .map(|child| child.position())
+                            .unwrap_or_else(|| right_syntax.position());
 
                         return Err(CompileError::TypeConflict {
                             expected_type: left_id,
@@ -219,15 +200,14 @@ impl<'a> TypeResolver<'a> {
 
                     if !satisfied {
                         let expected_position = if let Some(left) = left_syntax {
-                            left.children().next_back().map(|child| child.position())
+                            left.last_child()?.map(|child| child.position())
                         } else {
                             None
                         };
                         let found_position = right_syntax
-                            .children()
-                            .next_back()
-                            .unwrap_or(right_syntax)
-                            .position();
+                            .last_child()?
+                            .map(|child| child.position())
+                            .unwrap_or(right_syntax.position());
 
                         return Err(CompileError::TypeConflict {
                             expected_type: left_id,
@@ -256,15 +236,14 @@ impl<'a> TypeResolver<'a> {
             ) => {
                 if left_declaration_id != right_declaration_id {
                     let expected_position = if let Some(left) = left_syntax {
-                        left.children().next_back().map(|child| child.position())
+                        left.last_child()?.map(|child| child.position())
                     } else {
                         None
                     };
                     let found_position = right_syntax
-                        .children()
-                        .next_back()
-                        .unwrap_or(right_syntax)
-                        .position();
+                        .last_child()?
+                        .map(|child| child.position())
+                        .unwrap_or(right_syntax.position());
 
                     return Err(CompileError::TypeConflict {
                         expected_type: left_id,
@@ -275,9 +254,9 @@ impl<'a> TypeResolver<'a> {
                 }
 
                 for (left_index, right_index) in left_type_arguments
-                    .as_usize_range()
+                    .as_range()
                     .into_iter()
-                    .zip(right_type_arguments.as_usize_range())
+                    .zip(right_type_arguments.as_range())
                 {
                     let left_arg = *self.context.types.get_type_member(left_index)?;
                     let right_arg = *self.context.types.get_type_member(right_index)?;
@@ -299,15 +278,14 @@ impl<'a> TypeResolver<'a> {
             ) => {
                 if left_declaration_id != right_declaration_id {
                     let expected_position = if let Some(left) = left_syntax {
-                        left.children().next_back().map(|child| child.position())
+                        left.last_child()?.map(|child| child.position())
                     } else {
                         None
                     };
                     let found_position = right_syntax
-                        .children()
-                        .next_back()
-                        .unwrap_or(right_syntax)
-                        .position();
+                        .last_child()?
+                        .map(|child| child.position())
+                        .unwrap_or(right_syntax.position());
 
                     return Err(CompileError::TypeConflict {
                         expected_type: left_id,
@@ -327,9 +305,9 @@ impl<'a> TypeResolver<'a> {
                         .resolve_type_arguments(right_id, left_arguments)?;
                 } else {
                     for (left_index, right_index) in left_arguments
-                        .as_usize_range()
+                        .as_range()
                         .into_iter()
-                        .zip(right_arguments.as_usize_range())
+                        .zip(right_arguments.as_range())
                     {
                         let left_arg = *self.context.types.get_type_member(left_index)?;
                         let right_arg = *self.context.types.get_type_member(right_index)?;
@@ -352,15 +330,14 @@ impl<'a> TypeResolver<'a> {
             ) => {
                 if left_length != right_length {
                     let expected_position = if let Some(left) = left_syntax {
-                        left.children().next_back().map(|child| child.position())
+                        left.last_child()?.map(|child| child.position())
                     } else {
                         None
                     };
                     let found_position = right_syntax
-                        .children()
-                        .next_back()
-                        .unwrap_or(right_syntax)
-                        .position();
+                        .last_child()?
+                        .map(|child| child.position())
+                        .unwrap_or(right_syntax.position());
 
                     return Err(CompileError::TypeConflict {
                         expected_type: left_id,
@@ -395,7 +372,7 @@ impl<'a> TypeResolver<'a> {
                     Ok(())
                 } else {
                     let expected_position = if let Some(left) = left_syntax {
-                        left.children().next_back().map(|child| child.position())
+                        left.last_child()?.map(|child| child.position())
                     } else {
                         None
                     };
@@ -701,9 +678,9 @@ impl<'a> TypeResolver<'a> {
 
         let length_bytes = self
             .source
-            .get_code(length.source_id())
+            .get_file(length.source_id())
             .get_bytes(length.node.span)?;
-        let length = create_usize_from_decimal(length_bytes, length)?;
+        let length = parse_usize(length_bytes, length)?;
 
         let element_type_id = self.visit_expression(element)?;
         let array_type_id = self.context.types.add_type(Type::Array {

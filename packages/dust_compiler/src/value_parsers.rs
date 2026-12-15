@@ -1,17 +1,17 @@
 use dust_syntax::reader::SyntaxReader;
 
-use crate::compiler::error::CompileError;
+use crate::error::CompileError;
 
-macro_rules! create_integer_from_decimal_bytes {
-    ($bytes:expr, $type:ty, $reader:expr) => {{
+macro_rules! parse_integer {
+    ($source:expr, $type:ty, $reader:expr) => {{
         let mut value: $type = 0;
         let mut negate = false;
 
-        let digits = if $bytes.first() == Some(&b'-') {
+        let digits = if $source.first() == Some(&b'-') {
             negate = true;
-            &$bytes[1..]
+            &$source[1..]
         } else {
-            $bytes
+            $source
         };
 
         for &byte in digits {
@@ -42,10 +42,10 @@ macro_rules! create_integer_from_decimal_bytes {
 }
 
 macro_rules! create_unsigned_integer_from_hexadecimal {
-    ($bytes:expr, $type:ty, $reader:expr) => {{
+    ($source:expr, $type:ty, $reader:expr) => {{
         let mut value: $type = 0;
 
-        for &byte in $bytes {
+        for &byte in $source {
             if byte == b'_' {
                 continue;
             }
@@ -69,27 +69,27 @@ macro_rules! create_unsigned_integer_from_hexadecimal {
     }};
 }
 
-macro_rules! create_float_from_decimal {
-    ($bytes:expr, $type:ty, $reader:expr) => {{
-        if $bytes == b"NaN" {
+macro_rules! parse_float {
+    ($source:expr, $type:ty, $reader:expr) => {{
+        if $source == b"NaN" {
             return Ok(<$type>::NAN);
         }
 
-        if $bytes == b"Infinity" {
+        if $source == b"Infinity" {
             return Ok(<$type>::INFINITY);
         }
 
-        if $bytes == b"-Infinity" {
+        if $source == b"-Infinity" {
             return Ok(<$type>::NEG_INFINITY);
         }
 
         let mut negate = false;
 
-        let digits = if $bytes.first() == Some(&b'-') {
+        let digits = if $source.first() == Some(&b'-') {
             negate = true;
-            &$bytes[1..]
+            &$source[1..]
         } else {
-            $bytes
+            $source
         };
 
         let mut mantissa = 0_u64;
@@ -166,65 +166,73 @@ macro_rules! create_float_from_decimal {
     }};
 }
 
-pub fn create_i8_from_decimal(bytes: &[u8], reader: SyntaxReader) -> Result<i8, CompileError> {
-    create_integer_from_decimal_bytes!(bytes, i8, reader)
+pub fn parse_i8(source: &[u8], reader: SyntaxReader) -> Result<i8, CompileError> {
+    parse_integer!(source, i8, reader)
 }
 
-pub fn create_i16_from_decimal(bytes: &[u8], reader: SyntaxReader) -> Result<i16, CompileError> {
-    create_integer_from_decimal_bytes!(bytes, i16, reader)
+pub fn parse_i16(source: &[u8], reader: SyntaxReader) -> Result<i16, CompileError> {
+    parse_integer!(source, i16, reader)
 }
 
-pub fn create_i32_from_decimal(bytes: &[u8], reader: SyntaxReader) -> Result<i32, CompileError> {
-    create_integer_from_decimal_bytes!(bytes, i32, reader)
+pub fn parse_i32(source: &[u8], reader: SyntaxReader) -> Result<i32, CompileError> {
+    parse_integer!(source, i32, reader)
 }
 
-pub fn create_i64_from_decimal(bytes: &[u8], reader: SyntaxReader) -> Result<i64, CompileError> {
-    create_integer_from_decimal_bytes!(bytes, i64, reader)
+pub fn parse_i64(source: &[u8], reader: SyntaxReader) -> Result<i64, CompileError> {
+    parse_integer!(source, i64, reader)
 }
 
-pub fn create_i128_from_decimal(bytes: &[u8], reader: SyntaxReader) -> Result<i128, CompileError> {
-    create_integer_from_decimal_bytes!(bytes, i128, reader)
+pub fn parse_i128(source: &[u8], reader: SyntaxReader) -> Result<i128, CompileError> {
+    parse_integer!(source, i128, reader)
 }
 
-pub fn create_u8_from_decimal(bytes: &[u8], reader: SyntaxReader) -> Result<u8, CompileError> {
-    create_integer_from_decimal_bytes!(bytes, u8, reader)
+pub fn parse_u8(source: &[u8], reader: SyntaxReader) -> Result<u8, CompileError> {
+    parse_integer!(source, u8, reader)
 }
 
-pub fn create_u16_from_decimal(bytes: &[u8], reader: SyntaxReader) -> Result<u16, CompileError> {
-    create_integer_from_decimal_bytes!(bytes, u16, reader)
+pub fn parse_u16(source: &[u8], reader: SyntaxReader) -> Result<u16, CompileError> {
+    parse_integer!(source, u16, reader)
 }
 
-pub fn create_u32_from_decimal(bytes: &[u8], reader: SyntaxReader) -> Result<u32, CompileError> {
-    create_integer_from_decimal_bytes!(bytes, u32, reader)
+pub fn parse_u32(source: &[u8], reader: SyntaxReader) -> Result<u32, CompileError> {
+    parse_integer!(source, u32, reader)
 }
 
-pub fn create_u64_from_decimal(bytes: &[u8], reader: SyntaxReader) -> Result<u64, CompileError> {
-    create_integer_from_decimal_bytes!(bytes, u64, reader)
+pub fn parse_u64(source: &[u8], reader: SyntaxReader) -> Result<u64, CompileError> {
+    parse_integer!(source, u64, reader)
 }
 
-pub fn create_u128_from_decimal(bytes: &[u8], reader: SyntaxReader) -> Result<u128, CompileError> {
-    create_integer_from_decimal_bytes!(bytes, u128, reader)
+pub fn parse_u128(source: &[u8], reader: SyntaxReader) -> Result<u128, CompileError> {
+    parse_integer!(source, u128, reader)
 }
 
-pub fn create_usize_from_decimal(
-    bytes: &[u8],
-    reader: SyntaxReader,
-) -> Result<usize, CompileError> {
-    create_integer_from_decimal_bytes!(bytes, usize, reader)
+pub fn parse_usize(source: &[u8], reader: SyntaxReader) -> Result<usize, CompileError> {
+    parse_integer!(source, usize, reader)
 }
 
-pub fn create_f32_from_decimal(bytes: &[u8], reader: SyntaxReader) -> Result<f32, CompileError> {
-    create_float_from_decimal!(bytes, f32, reader)
+pub fn parse_f32(source: &[u8], reader: SyntaxReader) -> Result<f32, CompileError> {
+    parse_float!(source, f32, reader)
 }
 
-pub fn create_f64_from_decimal(bytes: &[u8], reader: SyntaxReader) -> Result<f64, CompileError> {
-    create_float_from_decimal!(bytes, f64, reader)
+pub fn parse_f64(source: &[u8], reader: SyntaxReader) -> Result<f64, CompileError> {
+    parse_float!(source, f64, reader)
 }
 
-pub fn create_u8_from_hexadecimal(bytes: &[u8], reader: SyntaxReader) -> Result<u8, CompileError> {
-    create_unsigned_integer_from_hexadecimal!(bytes, u8, reader)
+pub fn parse_hexadecimal_u8(source: &[u8], reader: SyntaxReader) -> Result<u8, CompileError> {
+    create_unsigned_integer_from_hexadecimal!(source, u8, reader)
 }
 
-pub fn create_char(text: &str) -> Result<char, CompileError> {
-    Ok(text.chars().next().unwrap_or_default())
+pub fn parse_char(source: &[u8]) -> char {
+    if source[0].is_ascii() {
+        char::from_u32(source[0] as u32)
+    } else {
+        let mut char_value = source[0] as u32;
+
+        for byte in &source[1..] {
+            char_value = (char_value << 6) | (byte & 0b0011_1111) as u32;
+        }
+
+        char::from_u32(char_value)
+    }
+    .unwrap_or('�')
 }

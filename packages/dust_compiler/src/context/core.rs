@@ -1,4 +1,4 @@
-use crate::compiler::context::{Context, Definition, ScopeId, Type, VariantKind, scopes::Barrier};
+use crate::context::{Context, Definition, ScopeId, Type, VariantKind, scopes::Barrier};
 
 pub fn add_core(context: &mut Context) {
     let core_scope_id = context.scopes.enter_scope(Barrier::Module, None);
@@ -98,13 +98,9 @@ fn add_option(context: &mut Context, core_scope_id: ScopeId) {
             kind: VariantKind::Unit,
         },
     );
-    context.declarations.set_reserved_declaration(
-        t_declaration_id,
-        Definition::TypeParameter {
-            is_self: false,
-            bounds: None,
-        },
-    );
+    context
+        .declarations
+        .set_reserved_declaration(t_declaration_id, Definition::TypeParameter { bounds: None });
     context.declarations.set_reserved_declaration(
         zero_declaration_id,
         Definition::Field {
